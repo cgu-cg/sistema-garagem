@@ -10,8 +10,7 @@ description: >-
 ## Escala manual - 23/10/2026
 
 Consultar docs/ESCALA-MANUAL.md e inicio de docs/DOMAIN.md. Nova Escala de D
-usa CI de D finalizada, inicia explicitamente limpa do JSON e edita/reabre so
-antes de D. Reabertura exige ausencia da proxima escala na mesma garagem.
+usa CI de D finalizada, inicia explicitamente limpa do JSON e edita/reabre ate antes das 10h de D. Reabertura exige ausencia da proxima escala na mesma garagem.
 Registros anteriores sao somente consulta, preservados sem migracao automatica.
 
 ## Finalizacao pendente - 22/10/2026

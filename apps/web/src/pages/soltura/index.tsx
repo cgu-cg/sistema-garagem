@@ -488,7 +488,7 @@ export function SolturaPage({ defaultTab }: SolturaPageProps) {
   useEffect(() => { if (viewMode !== 'ALTERAR_CARRO_PROGRAMADO') clearDailyDrafts(); }, [viewMode]);
   const persistDailySchedule = async (id: string, prefixo: string, retirada?: ScaleWithdrawal) => {
     if (!canEditScaleDate(dataOperacao)) {
-      toast.error('Escalas podem ser alteradas somente antes das 06h do dia da operacao, em preparacao.'); return false;
+      toast.error('Escalas podem ser alteradas somente antes das 10h do dia da operacao, em preparacao.'); return false;
     }
     const base = fixedScheduleToken(scaleContext, id, dailyScale?.programacao);
     if (!canEditDailyScale || !dailyReady || !dailyScale || dailyWritePending.current || !base) {
@@ -513,7 +513,7 @@ export function SolturaPage({ defaultTab }: SolturaPageProps) {
   const selectedScaleKey = useRef(scaleContextKey);
   const persistDailyCard = async (mutation: CardMutation) => {
     if (!canEditScaleDate(dataOperacao)) {
-      toast.error('Escalas podem ser alteradas somente antes das 06h do dia da operacao, em preparacao.'); return false;
+      toast.error('Escalas podem ser alteradas somente antes das 10h do dia da operacao, em preparacao.'); return false;
     }
     if (!canEditDailyScale || !dailyReady || !dailyScale || dailyWritePending.current) {
       toast.error('Consulte a escala oficial e aguarde a gravacao pendente.'); return false;
@@ -2158,7 +2158,7 @@ export function SolturaPage({ defaultTab }: SolturaPageProps) {
             if (dirty) { ++dailyReadSequence.current; ++scaleReadSequence.current; }
           }}
           readOnly={!canEditDailyScale || !dailyReady}
-          readOnlyReason={!dailyDateEditable ? 'Edição encerrada às 06h do dia da operação. Esta data permite consulta e finalização pendente.' : dailyScale?.fluxo?.status === 'LEGADO' ? 'Registro anterior preservado para consulta.' : dailyScale?.fluxo?.status !== 'EM_PREPARACAO' ? 'Inicie ou reabra a escala para editar.' : !dailyScale.fluxo.ciFinalizada ? 'Finalize a CI da mesma data para alterar a escala.' : !canEditDailyScale ? 'Seu perfil possui apenas permissao de consulta da Escala.' : dailyError ? 'Consulta das substituicoes falhou. Confira o aviso acima e recarregue apos resolver a falha.' : 'Aguardando a consulta das substituicoes da data selecionada.'}
+          readOnlyReason={!dailyDateEditable ? 'Edição encerrada às 10h do dia da operação. Esta data permite consulta e finalização pendente.' : dailyScale?.fluxo?.status === 'LEGADO' ? 'Registro anterior preservado para consulta.' : dailyScale?.fluxo?.status !== 'EM_PREPARACAO' ? 'Inicie ou reabra a escala para editar.' : !dailyScale.fluxo.ciFinalizada ? 'Finalize a CI da mesma data para alterar a escala.' : !canEditDailyScale ? 'Seu perfil possui apenas permissao de consulta da Escala.' : dailyError ? 'Consulta das substituicoes falhou. Confira o aviso acima e recarregue apos resolver a falha.' : 'Aguardando a consulta das substituicoes da data selecionada.'}
           garagem={garagem}
           escalaTipo={escalaTipo}
           schedules={dailySchedules}

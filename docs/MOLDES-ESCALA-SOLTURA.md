@@ -25,7 +25,7 @@ nao criam flags ou regras especiais. FRETE, VOLVO, EXTRA, 118/SESOP e GAMELEIRA
 permanecem como linhas, sem interpretar marcacoes especiais.
 
 A Escala diaria ja permite ADMIN e login Soltura vinculado a VCM, com CI VCM
-da mesma data finalizada, frota oficial da garagem e janela ate 06h. Essa
+da mesma data finalizada, frota oficial da garagem e janela ate 10h. Essa
 autorizacao nao habilita despacho de Soltura VCM nem edicao da CI por outros
 perfis. Nenhuma alteracao de permissao ou de banco foi necessaria.
 

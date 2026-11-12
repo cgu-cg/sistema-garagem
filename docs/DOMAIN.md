@@ -1,5 +1,14 @@
 # Domain model e entendimento operacional atual
 
+## Escala de Carros até as 10h — 12/11/2026
+
+CONFIRMADO pelo usuário: a janela da Escala de Carros foi estendida para até as 10h
+do dia da operação (horário de Campo Grande). A escala de D, preparada em D-1, continua
+podendo ser iniciada, editada ou reaberta durante D até as 09:59:59. Às 10:00 esses comandos
+ficam indisponíveis para D, permitindo somente consulta e finalização pendente. Ao entrar na
+Escala de Carros, a data sugerida permanece Hoje até antes das 10h e avança para Amanhã a
+partir das 10h. Esta regra substitui a janela das 06h vigente anteriormente.
+
 ## Primeira fotografia CI VCM - 05/11/2026
 
 CONFIRMADO pelo usuario: iniciar a base VCM em 05/11/2026 com somente o carro
@@ -296,7 +305,7 @@ pendente, sem limpar/confirmar a linha nem mudar seu substituto atual.
 Aplica-se também após limpar e preencher a linha novamente.
 
 A API exige revisão e molde atuais, permissão de edição e a janela normal
-da Escala (até 06h do dia da operação). Não reabre nem modifica Escala
+da Escala (até 10h do dia da operação). Não reabre nem modifica Escala
 finalizada. Recusa carro fora da frota, bloqueado na CI/Portaria, já atribuído
 a qualquer linha/card ou sem retirada anterior para Reserva. Não remove
 bloqueios nem retira automaticamente carros de outros locais.
@@ -325,7 +334,7 @@ EM_ANDAMENTO. Não permite iniciar/reabrir folha antiga nem editar finalizadas,
 datas futuras ou registros legados sem folha iniciada. Demais perfis continuam
 limitados ao dia atual. VCG, CI/Escala da data quando exigidas, frota, bloqueios,
 motivos de troca e atomicidade mantêm suas validações. A Escala de Carros e seu
-limite de 06h não foram alterados.
+limite (originalmente 06h, atualizado para 10h em 12/11/2026) mantêm suas validações.
 
 Na correção administrativa anterior, usuário e instante reais da alteração,
 estado anterior da viagem/despacho e operação EDICAO_ADMIN_HISTORICA ficam

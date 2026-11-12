@@ -16,7 +16,7 @@ export type ScaleOperation = 'iniciar' | 'finalizar' | 'reabrir';
 
 export function assertScaleDate(date: string, operation: ScaleOperation | 'editar', now: Date) {
   if (operation !== 'finalizar' && !canEditScaleDate(date, now))
-    throw new MvpError(409, 'Escala permite alterações até as 06h do dia da operação (America/Campo_Grande). Depois, somente consulta e finalização pendente.');
+    throw new MvpError(409, 'Escala permite alterações até as 10h do dia da operação (America/Campo_Grande). Depois, somente consulta e finalização pendente.');
 }
 
 export function assertScaleOperation(operation: ScaleOperation | 'editar', lifecycle: ScaleLifecycle | null,

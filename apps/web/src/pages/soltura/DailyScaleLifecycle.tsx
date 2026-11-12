@@ -11,7 +11,7 @@ export function DailyScaleLifecycle({ state, allowed, editableDate, pending, dir
   const disabled = pending || dirty || !flow.ciFinalizada;
   return <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card p-3 text-xs">
     <div className="space-y-1"><p className="font-semibold">Escala: {labels[flow.status]}</p>
-      <p className="text-muted-foreground">Edição até as 06h do dia da operação (horário de Campo Grande).</p>
+      <p className="text-muted-foreground">Edição até as 10h do dia da operação (horário de Campo Grande).</p>
       <p className="text-muted-foreground">CI de {(flow.status === 'LEGADO' ? state.ciData : state.contexto.dataOperacao).split('-').reverse().join('/')}: {flow.ciFinalizada ? 'Finalizada' : 'aguardando finalização'}</p>
       {state.ciProvisoria && <p className="text-amber-700 dark:text-amber-400">Bloqueios provisórios da CI de {state.ciData.split('-').reverse().join('/')}. A CI da data ainda não foi iniciada.</p>}
       {dirty && <p className="text-amber-600">Salve os rascunhos antes de alterar o estado da escala.</p>}

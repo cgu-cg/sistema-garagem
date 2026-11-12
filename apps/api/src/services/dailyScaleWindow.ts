@@ -5,7 +5,7 @@ export function dailyScaleWindow(now = new Date()) {
   }).formatToParts(now);
   const get = (type: string) => parts.find(part => part.type === type)!.value;
   const today = `${get('year')}-${get('month')}-${get('day')}`;
-  const beforeCutoff = Number(get('hour')) < 6;
+  const beforeCutoff = Number(get('hour')) < 10;
   const next = new Date(`${today}T12:00:00Z`);
   next.setUTCDate(next.getUTCDate() + 1);
   return { today, beforeCutoff, preparationDate: beforeCutoff ? today : next.toISOString().slice(0, 10) };
