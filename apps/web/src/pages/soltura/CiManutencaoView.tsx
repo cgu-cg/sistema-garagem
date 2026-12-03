@@ -413,9 +413,9 @@ const FIXED_REFORCO_SLOTS = [
 // 4. BLOQUEADOS POR CONSORCIADA (Bloco 4 do Print 01 e Print 02 - Grid 2x2 com bordas vermelhas)
 const CONSORCIADAS_BLOQUEIOS = [
   { id: "VSF", label: "BLOQUEADOS VSF", prefixDigit: "2", subtitle: "Viação São Francisco" },
-  { id: "VCG", label: "BLOQUEADOS VCG", prefixDigit: "4", subtitle: "Viação Cidade Morena" },
+  { id: "VCG", label: "BLOQUEADOS VCG", prefixDigit: "4", subtitle: "Viação Campo Grande" },
   { id: "JTU", label: "BLOQUEADOS JTU", prefixDigit: "3", subtitle: "Jaguar Transporte Urbano" },
-  { id: "VCM", label: "BLOQUEADOS VCM", prefixDigit: "1", subtitle: "Viação Campo Grande" },
+  { id: "VCM", label: "BLOQUEADOS VCM", prefixDigit: "1", subtitle: "Viação Cidade Morena" },
 ] as const;
 
 const BLOQUEIOS_MOTIVOS_RAPIDOS = [
