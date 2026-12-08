@@ -16,7 +16,7 @@ export const trafficRowsSchema = z.array(trafficRowSchema).min(1).max(2000)
   .refine(rows => new Set(rows.map(row => row.id)).size === rows.length, 'Identificadores de viagens duplicados.');
 export const trafficContextSchema = z.object({
   garagem: z.enum(['VCG', 'VCM']), escalaTipo: z.enum(['SEG_SEX', 'SABADO', 'DOM_FER']),
-  turno: z.enum(['MATUTINO', 'VESPERTINO', 'PADRAO']), dataOperacao: trafficDate,
+  turno: z.enum(['MATUTINO', 'VESPERTINO', 'PADRAO']), dataOperacao: trafficDate, dataOperacaoFinal: trafficDate.optional(),
 }).strict().refine(c => c.escalaTipo === 'SEG_SEX' ? c.turno !== 'PADRAO' : c.turno === 'PADRAO', 'Turno incompatível.');
 const commandFields = {
   origemCarros: z.literal('ESCALA').optional(),
@@ -41,7 +41,8 @@ export const trafficModelCommandSchema = z.object({
 export const trafficCommandSchema = z.object({
   ...commandFields, origem: trafficContextSchema.optional(),
   contexto: trafficContextSchema,
-}).strict().refine(scaleLink, 'Vínculo de carros exige Soltura matutina ou padrão.').refine(compatible, 'Escala não possui turno vespertino.')
+}).strict().refine(({ contexto }) => !contexto.dataOperacaoFinal || contexto.dataOperacaoFinal >= contexto.dataOperacao,
+  { path: ['contexto', 'dataOperacaoFinal'], message: 'A data final deve ser igual ou posterior à data inicial.' }).refine(scaleLink, 'Vínculo de carros exige Soltura matutina ou padrão.').refine(compatible, 'Escala não possui turno vespertino.')
   .refine(numericCars, 'Use apenas o número do carro programado na soltura.')
   .refine(independent, 'Soltura vespertina possui apenas carro realizado.');
 export type TrafficRow = z.infer<typeof trafficRowSchema>;

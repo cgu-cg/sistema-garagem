@@ -17,10 +17,12 @@ export async function dateProgramming(db: Reader, tipo: 'ESCALA' | 'SOLTURA', co
   return (await resolveDateProgramming(db, tipo, context)).itens;
 }
 export async function resolveDateProgramming(db: Reader, tipo: 'ESCALA' | 'SOLTURA', context: Context) {
-  const record = db.trafegoProgramacao ? await db.trafegoProgramacao.findUnique({
-    where: { tipo_garagem_escalaTipo_turno_dataOperacao: { tipo, ...context } },
+  const { dataOperacao, ...base } = context;
+  // A exceção pontual tem o maior início possível e, em caso de empate, o menor fim.
+  const record = db.trafegoProgramacao ? await db.trafegoProgramacao.findFirst({
+    where: { tipo, ...base, dataOperacao: { lte: dataOperacao }, dataOperacaoFinal: { gte: dataOperacao } },
+    orderBy: [{ dataOperacao: 'desc' }, { dataOperacaoFinal: 'asc' }],
   }) : null;
-  const { dataOperacao: _date, ...base } = context;
   const model = !record && db.trafegoModelo ? await db.trafegoModelo.findUnique({ where: { tipo_garagem_escalaTipo_turno: { tipo, ...base } } }) : null;
   if (model && !db.trafegoModeloVersao) throw new MvpError(503, 'Histórico de modelos indisponível. Atualize a API e aplique o SQL trafego_modelo_versao.');
   const effective = model ? await effectiveTrafficModel({ trafegoModeloVersao: db.trafegoModeloVersao! }, model, context.dataOperacao) : null;
@@ -55,7 +57,7 @@ export async function listTraffic(db: PrismaClient, userId: number | undefined, 
   });
   return { padroes, excecoes: records.map(record => ({
     tipo: record.tipo, nome: record.nome, revisao: record.revisao,
-    contexto: { garagem: record.garagem, escalaTipo: record.escalaTipo, turno: record.turno, dataOperacao: record.dataOperacao },
+    contexto: { garagem: record.garagem, escalaTipo: record.escalaTipo, turno: record.turno, dataOperacao: record.dataOperacao, dataOperacaoFinal: record.dataOperacaoFinal },
     ...contentFields(record.conteudo),
   })) };
 }
@@ -66,8 +68,12 @@ export function assertTrafficDate(command: TrafficCommand, now: Date) {
 }
 export async function saveTraffic(db: PrismaClient, userId: number | undefined, value: unknown, clock = () => new Date()) {
   if (value && typeof value === 'object' && 'funcionamento' in value && value.funcionamento === 'RECORRENTE') return saveTrafficModel(db, userId, value, clock);
-  const command = trafficCommandSchema.parse(value), { contexto, tipo, nome, itens, revisao } = command;
-  const origin = command.origem ?? contexto;
+  const command = trafficCommandSchema.parse(value), { tipo, nome, itens, revisao } = command;
+  const withEnd = (c: TrafficCommand['contexto']) => ({ ...c, dataOperacaoFinal: c.dataOperacaoFinal ?? c.dataOperacao });
+  const contexto = withEnd(command.contexto);
+  const origin = withEnd(command.origem ?? contexto);
+  if ([origin, contexto].some(c => c.dataOperacaoFinal < c.dataOperacao))
+    throw new MvpError(400, 'A data final deve ser igual ou posterior à data inicial.');
   if (origin.garagem !== contexto.garagem) throw new MvpError(400, 'A mudança de data deve manter a garagem.');
   assertTrafficDate(command, clock());
   assertTrafficDate({ ...command, contexto: origin }, clock());
@@ -75,32 +81,44 @@ export async function saveTraffic(db: PrismaClient, userId: number | undefined, 
   const result = await db.$transaction(async tx => {
     await authorize(tx, userId, contexto.garagem);
     // Mesma ordem dos inícios: escala -> soltura -> programação. Locks de faixa também cobrem ausência.
-    const contexts = [...new Map([origin, contexto].map(c => [JSON.stringify(c), c])).values()]
-      .sort((a, b) => a.dataOperacao.localeCompare(b.dataOperacao) || a.escalaTipo.localeCompare(b.escalaTipo) || a.turno.localeCompare(b.turno));
-    for (const day of [...new Set(contexts.map(c => c.dataOperacao))])
-      await tx.$queryRaw`SELECT id FROM dbo.escala_diaria WITH (UPDLOCK,HOLDLOCK) WHERE garagem=${contexto.garagem} AND data_operacao=${day}`;
+    const key = (c: typeof contexto) => [c.dataOperacao, c.escalaTipo, c.turno, c.dataOperacaoFinal].join('/');
+    const moved = key(origin) !== key(contexto);
+    const contexts = (moved ? [origin, contexto] : [contexto]).sort((a, b) => key(a).localeCompare(key(b)));
+    for (const c of contexts)
+      await tx.$queryRaw`SELECT id FROM dbo.escala_diaria WITH (UPDLOCK,HOLDLOCK) WHERE garagem=${c.garagem} AND data_operacao BETWEEN ${c.dataOperacao} AND ${c.dataOperacaoFinal}`;
     for (const c of contexts) {
-      await tx.$queryRaw`SELECT id FROM dbo.soltura_folha WITH (UPDLOCK,HOLDLOCK) WHERE garagem=${c.garagem} AND escala_tipo=${c.escalaTipo} AND turno=${c.turno} AND data_operacao=${c.dataOperacao}`;
-      if (tipo === 'ESCALA' && await tx.escalaDiaria.findUnique({ where: { garagem_escalaTipo_turno_dataOperacao: c } })
-        || tipo === 'SOLTURA' && (await tx.folhaSoltura.findUnique({ where: { garagem_escalaTipo_turno_dataOperacao: c } })
-          || await tx.soltura.findFirst({ where: c, select: { id: true } })))
+      await tx.$queryRaw`SELECT id FROM dbo.soltura_folha WITH (UPDLOCK,HOLDLOCK) WHERE garagem=${c.garagem} AND escala_tipo=${c.escalaTipo} AND turno=${c.turno} AND data_operacao BETWEEN ${c.dataOperacao} AND ${c.dataOperacaoFinal}`;
+      const { dataOperacao, dataOperacaoFinal, ...base } = c;
+      const range = { ...base, dataOperacao: { gte: dataOperacao, lte: dataOperacaoFinal } };
+      const select = { id: true };
+      if (tipo === 'ESCALA' && await tx.escalaDiaria.findFirst({ where: range, select })
+        || tipo === 'SOLTURA' && (await tx.folhaSoltura.findFirst({ where: range, select })
+          || await tx.soltura.findFirst({ where: range, select })))
         throw new MvpError(409, 'Operação já iniciada na origem ou destino. A programação utilizada deve ser preservada.');
     }
     for (const c of contexts)
-      await tx.$queryRaw`SELECT id FROM dbo.trafego_programacao WITH (UPDLOCK,HOLDLOCK) WHERE tipo=${tipo} AND garagem=${c.garagem} AND escala_tipo=${c.escalaTipo} AND turno=${c.turno} AND data_operacao=${c.dataOperacao}`;
-    const lookup = (c: Context) => ({ tipo_garagem_escalaTipo_turno_dataOperacao: { tipo, ...c } });
+      await tx.$queryRaw`SELECT id FROM dbo.trafego_programacao WITH (UPDLOCK,HOLDLOCK) WHERE tipo=${tipo} AND garagem=${c.garagem} AND escala_tipo=${c.escalaTipo} AND turno=${c.turno} AND data_operacao <= ${c.dataOperacaoFinal} AND data_operacao_final >= ${c.dataOperacao}`;
+    const lookup = (c: typeof contexto) => ({ tipo_garagem_escalaTipo_turno_dataOperacao_dataOperacaoFinal: { tipo, ...c } });
     const old = await tx.trafegoProgramacao.findUnique({ where: lookup(origin) });
-    const moved = contexts.length > 1;
     if (command.origem && !old) throw new MvpError(409, 'Programação de origem não encontrada. Recarregue.');
     if ((old?.revisao ?? 0) !== revisao) throw new MvpError(409, 'Programação alterada em outro posto. Recarregue e revise.');
     if (moved && await tx.trafegoProgramacao.findUnique({ where: lookup(contexto) })) throw new MvpError(409, 'Já existe programação na data de destino. Nenhum cadastro foi sobrescrito.');
+    const { dataOperacao, dataOperacaoFinal, ...base } = contexto;
+    if (dataOperacao !== dataOperacaoFinal) {
+      const overlaps = await tx.trafegoProgramacao.findMany({
+        where: { tipo, ...base, dataOperacao: { lte: dataOperacaoFinal }, dataOperacaoFinal: { gte: dataOperacao } },
+        select: { id: true, dataOperacao: true, dataOperacaoFinal: true },
+      });
+      if (overlaps.some(row => row.id !== old?.id && row.dataOperacao !== row.dataOperacaoFinal))
+        throw new MvpError(409, 'Já existe uma programação por período sobreposta neste contexto.');
+    }
     const data = { nome, revisao: revisao + 1, conteudo: JSON.stringify({ version: 1, itens, ...(command.origemCarros ? { origemCarros: command.origemCarros } : {}) }), responsavelId: userId! };
     assertTrafficDate(command, clock());
     if (old) await tx.trafegoProgramacao.update({ where: { id: old.id }, data: { ...data, ...contexto } });
     else await tx.trafegoProgramacao.create({ data: { tipo, ...contexto, ...data } });
     assertTrafficDate(command, clock());
     assertTrafficDate({ ...command, contexto: origin }, clock());
-    return { ...command, revisao: data.revisao, ...(command.origem ? { origem: contexto } : {}) };
+    return { ...command, contexto, revisao: data.revisao, ...(command.origem ? { origem: contexto } : {}) };
   }, { isolationLevel: 'Serializable' });
   await notifyC4Updated(contexto.garagem, addDays(contexto.dataOperacao, -1));
   if (origin.dataOperacao !== contexto.dataOperacao) await notifyC4Updated(origin.garagem, addDays(origin.dataOperacao, -1));

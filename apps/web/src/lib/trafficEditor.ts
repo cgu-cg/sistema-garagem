@@ -12,14 +12,17 @@ export function editRecurringTraffic(item: Omit<TrafficModelCommand, 'funcioname
     funcionamento: 'RECORRENTE', contexto: { ...item.contexto, dataOperacao: '' } };
 }
 export function changeTrafficDate(draft: TrafficEditorDraft, date: string): TrafficEditorDraft {
-  const escalaTipo = date ? defaultScheduleSelection(date).dayType : draft.contexto.escalaTipo;
-  return { ...draft, contexto: { ...draft.contexto, dataOperacao: date, escalaTipo,
+  const { dataOperacao, dataOperacaoFinal } = draft.contexto;
+  const singleDay = !dataOperacaoFinal || dataOperacaoFinal === dataOperacao;
+  const escalaTipo = singleDay && date ? defaultScheduleSelection(date).dayType : draft.contexto.escalaTipo;
+  const end = singleDay || date > dataOperacaoFinal ? date : dataOperacaoFinal;
+  return { ...draft, contexto: { ...draft.contexto, dataOperacao: date, ...(dataOperacaoFinal !== undefined ? { dataOperacaoFinal: end } : {}), escalaTipo,
     turno: escalaTipo !== 'SEG_SEX' ? 'PADRAO' : draft.contexto.turno === 'PADRAO' ? 'MATUTINO' : draft.contexto.turno } };
 }
 export function trafficEditorPayload(draft: TrafficEditorDraft) {
   const { tipo, nome, revisao, itens, origemCarros } = draft;
   if (draft.funcionamento === 'RECORRENTE') {
-    const { dataOperacao: _date, ...contexto } = draft.contexto;
+    const { dataOperacao: _date, dataOperacaoFinal: _end, ...contexto } = draft.contexto;
     return trafficModelCommandSchema.parse({ tipo, nome, revisao, itens, origemCarros, contexto, funcionamento: 'RECORRENTE' });
   }
   return trafficCommandSchema.parse({ tipo, nome, revisao, itens, origemCarros, contexto: draft.contexto, ...(draft.origem ? { origem: draft.origem } : {}) });

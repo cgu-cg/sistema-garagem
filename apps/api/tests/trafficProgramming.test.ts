@@ -20,11 +20,17 @@ const now = () => new Date('2026-11-02T16:00:00Z');
 function fixture() {
   const data: any = { role: 'soltura', garage: 'VCG', daily: null, sheet: null, dispatch: null, rows: [], models: [], versions: [] };
   const locks: string[] = [];
+  const matches = (row: any, where: any) => Object.entries(where).every(([key, value]: [string, any]) => {
+    if (typeof value !== 'object') return row[key] === value;
+    return (value.gte === undefined || row[key] >= value.gte) && (value.lte === undefined || row[key] <= value.lte);
+  });
   const db: any = {
     user: { findUnique: async () => ({ role: data.role, garagem: data.garage }) },
     trafegoProgramacao: {
-      findUnique: async ({ where }: any) => data.rows.find((r: any) => Object.entries(where.tipo_garagem_escalaTipo_turno_dataOperacao).every(([key, v]) => r[key] === v)) ?? null,
-      findMany: async ({ where }: any) => data.rows.filter((r: any) => r.garagem === where.garagem),
+      findUnique: async ({ where }: any) => data.rows.find((r: any) => matches(r, where.tipo_garagem_escalaTipo_turno_dataOperacao_dataOperacaoFinal)) ?? null,
+      findMany: async ({ where }: any) => data.rows.filter((r: any) => matches(r, where)),
+      findFirst: async ({ where }: any) => data.rows.filter((r: any) => matches(r, where))
+        .sort((a: any, b: any) => b.dataOperacao.localeCompare(a.dataOperacao) || a.dataOperacaoFinal.localeCompare(b.dataOperacaoFinal))[0] ?? null,
       create: async ({ data: value }: any) => { const record = { id: data.rows.length + 1, ...value }; data.rows.push(record); return record; },
       update: async ({ where, data: value }: any) => { const record = data.rows.find((r: any) => r.id === where.id); Object.assign(record, value); return record; },
     },
@@ -41,11 +47,11 @@ function fixture() {
       create: async ({ data: value }: any) => { const record = { id: data.versions.length + 1, ...value }; data.versions.push(record); return record; },
     },
     escalaDiaria: {
-      findUnique: async () => data.daily, findFirst: async () => null,
+      findUnique: async () => data.daily, findFirst: async () => data.daily,
       create: async ({ data: value }: any) => { data.daily = { id: 1, ...value }; return data.daily; },
       update: async ({ data: value }: any) => Object.assign(data.daily, value),
     },
-    folhaSoltura: { findUnique: async () => data.sheet },
+    folhaSoltura: { findUnique: async () => data.sheet, findFirst: async () => data.sheet },
     soltura: { findFirst: async () => data.dispatch },
     folhaCI: { findFirst: async () => null, findUnique: async () => ({ status: 'FINALIZADA', itens: [] }) },
     $queryRaw: async (sql: TemplateStringsArray) => { locks.push(sql.join('?')); return []; },
@@ -247,7 +253,7 @@ test('mudança de data rejeita colisão, revisão antiga e origem/destino já in
   f.data.rows.pop();
   await assert.rejects(saveTraffic(f.db, 1, { ...move, revisao: 0 }, now), (e: any) => e.status === 409);
   for (const started of [context.dataOperacao, destination.dataOperacao]) {
-    f.db.escalaDiaria.findUnique = async ({ where }: any) => where.garagem_escalaTipo_turno_dataOperacao.dataOperacao === started ? { id: 99 } : null;
+    f.db.escalaDiaria.findFirst = async ({ where }: any) => where.dataOperacao.gte <= started && where.dataOperacao.lte >= started ? { id: 99 } : null;
     await assert.rejects(saveTraffic(f.db, 1, move, now), (e: any) => e.status === 409 && /iniciada/.test(e.message));
   }
   assert.equal(f.data.rows[0].dataOperacao, context.dataOperacao);
@@ -359,4 +365,31 @@ test('schemas espelhados validam campos, datas, turno, IDs duplicados e catálog
     assert.equal(clientSchema.safeParse(value).success, trafficCommandSchema.safeParse(value).success);
   assert.ok(!trafficCommandSchema.safeParse({ ...command, tipo: 'SOLTURA', contexto: { ...context, turno: 'VESPERTINO' } }).success);
   for (const garage of ['VCG', 'VCM'] as const) for (const model of trafficCatalog(garage)) assert.ok(trafficRowsSchema.safeParse(model.itens).success, model.chave);
+});
+
+test('período inclusivo, pontual prioritária e isolamento de contexto', async () => {
+  const f = fixture();
+  const period = { ...context, dataOperacaoFinal: '2026-11-13' };
+  await saveTraffic(f.db, 1, { ...command, contexto: period }, now);
+  await saveTraffic(f.db, 1, { ...command, itens: [{ ...row, linha: 'PONTUAL' }] }, now);
+  const read = (date: string) => dateProgramming(f.db, 'ESCALA', { ...context, dataOperacao: date });
+  assert.equal((await read('2026-11-09'))[0].linha, 'PONTUAL');
+  assert.equal((await read('2026-11-10'))[0].linha, '999');
+  assert.equal((await read('2026-11-13'))[0].linha, '999');
+  assert.notEqual((await read('2026-11-14'))[0].linha, '999');
+  const overlap = { ...period, dataOperacao: '2026-11-13', dataOperacaoFinal: '2026-11-20' };
+  await assert.rejects(saveTraffic(f.db, 1, { ...command, contexto: overlap }, now), /sobreposta/);
+  await saveTraffic(f.db, 1, { ...command, tipo: 'SOLTURA', contexto: overlap }, now);
+  await saveTraffic(f.db, 1, { ...command, tipo: 'SOLTURA', contexto: { ...overlap, turno: 'VESPERTINO' }, itens: [{ ...row, carroProgramado: '' }] }, now);
+  assert.equal(f.data.rows.length, 4);
+});
+
+test('período protege operação já iniciada em uma data intermediária', async () => {
+  const f = fixture();
+  f.db.escalaDiaria.findFirst = async ({ where }: any) => where.dataOperacao.gte <= '2026-11-11' && where.dataOperacao.lte >= '2026-11-11' ? { id: 1 } : null;
+  await assert.rejects(saveTraffic(f.db, 1, { ...command, contexto: { ...context, dataOperacaoFinal: '2026-11-13' } }, now), /iniciada/);
+  assert.equal(f.data.rows.length, 0);
+  const reverse = { ...command, contexto: { ...context, dataOperacaoFinal: '2026-11-08' } };
+  assert.equal(trafficCommandSchema.safeParse(reverse).success, false);
+  assert.equal(clientSchema.safeParse(reverse).success, false);
 });
