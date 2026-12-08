@@ -1,8 +1,8 @@
 -- Para revisão. Executar somente no banco autorizado, antes do deploy.
 SET XACT_ABORT ON;
 
-DECLARE @Aplicar bit = 1;
-DECLARE @BancoAprovado sysname = N'garagem';
+DECLARE @Aplicar bit = 0;
+DECLARE @BancoAprovado sysname = N'';
 
 IF @Aplicar <> 1 OR @BancoAprovado = N'' OR DB_NAME() <> @BancoAprovado
     THROW 50000, 'Informe o banco autorizado e habilite a aplicacao.', 1;
