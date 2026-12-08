@@ -1,5 +1,24 @@
 # Domain model e entendimento operacional atual
 
+## Programação especial de Escala e Soltura por período — 08/12/2026
+
+Tráfego aceita uma data inicial e uma data final inclusivas. Datas iguais
+representam uma exceção pontual. Uma programação Seg–Sex matutina só se
+aplica a esse contexto e à garagem e ao módulo selecionados. A seleção do
+tipo de dia da folha continua governando a programação, inclusive em feriados.
+
+Prioridade da consulta: exceção pontual, período, modelo recorrente vigente
+e padrão JSON. Dois períodos de vários dias no mesmo contexto não podem se
+sobrepor, inclusive nas datas de início e fim. Uma pontual pode cair dentro
+de um período, inclusive no mesmo início. Cada folha mantém sua data e seus
+registros de operação. A gravação da programação continua sujeita às
+permissões e datas existentes. Se já houver operação iniciada no intervalo
+da origem ou do destino no mesmo contexto, a gravação é recusada.
+
+O SQL revisável em `docs/sql/2026-12-08-trafego-programacao-periodo.sql`
+adiciona a data final e preenche as exceções existentes com a própria data
+inicial. Aplicar no banco autorizado antes de publicar a API e o frontend.
+
 ## Escala de Carros até as 10h — 12/11/2026
 
 CONFIRMADO pelo usuário: a janela da Escala de Carros foi estendida para até as 10h

@@ -29,6 +29,11 @@ function today() {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Campo_Grande', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
   return ['year', 'month', 'day'].map(type => parts.find(p => p.type === type)!.value).join('-');
 }
+function dateRange({ dataOperacao, dataOperacaoFinal }: TrafficCommand['contexto']) {
+  const format = (date: string) => date.split('-').reverse().join('/');
+  return dataOperacaoFinal && dataOperacaoFinal !== dataOperacao
+    ? format(dataOperacao) + ' a ' + format(dataOperacaoFinal) : format(dataOperacao);
+}
 function blankDate() { const date = new Date(today() + 'T12:00:00Z'); date.setUTCDate(date.getUTCDate() + 1); return date.toISOString().slice(0, 10); }
 
 export function TrafegoPage() {
@@ -41,6 +46,7 @@ export function TrafegoPage() {
   const [kind, setKind] = useState<'ESCALA' | 'SOLTURA'>('ESCALA');
   const [name, setName] = useState('');
   const [date, setDate] = useState(blankDate);
+  const [endDate, setEndDate] = useState(blankDate);
   const [turn, setTurn] = useState<'MATUTINO' | 'VESPERTINO'>('MATUTINO');
   const [base, setBase] = useState('');
   const [createMode, setCreateMode] = useState<'DATA' | 'RECORRENTE'>('DATA');
@@ -78,7 +84,8 @@ export function TrafegoPage() {
     window.addEventListener('beforeunload', warn); return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
   function create(model?: Model) {
-    setKind(model?.tipo ?? 'ESCALA'); setName(''); setDate(blankDate()); setTurn(model?.contexto.turno === 'VESPERTINO' ? 'VESPERTINO' : 'MATUTINO');
+    const date = blankDate();
+    setKind(model?.tipo ?? 'ESCALA'); setName(''); setDate(date); setEndDate(date); setCreateDays(model?.contexto.escalaTipo ?? defaultScheduleSelection(date).dayType); setTurn(model?.contexto.turno === 'VESPERTINO' ? 'VESPERTINO' : 'MATUTINO');
     setBase(model?.chave ?? ''); setCreateMode('DATA'); setCreating(true);
   }
   function openModel(item: Model) {
@@ -96,16 +103,17 @@ export function TrafegoPage() {
   }
   const bases = catalog ? [
     ...catalog.padroes.filter(p => p.contexto.garagem === garagem && (p.tipo === kind || kind === 'SOLTURA' && p.tipo === 'ESCALA')).map(p => ({ key: p.chave, label: `${p.tipo === 'ESCALA' ? 'Escala de Carros' : 'Soltura'}: ${p.nome}`, itens: p.itens })),
-    ...catalog.excecoes.filter(p => p.contexto.garagem === garagem && (p.tipo === kind || kind === 'SOLTURA' && p.tipo === 'ESCALA')).map((p, i) => ({ key: `excecao-${i}`, label: `${p.tipo === 'ESCALA' ? 'Escala de Carros' : 'Soltura'}: ${p.nome} · ${p.contexto.dataOperacao}`, itens: p.itens })),
+    ...catalog.excecoes.filter(p => p.contexto.garagem === garagem && (p.tipo === kind || kind === 'SOLTURA' && p.tipo === 'ESCALA')).map((p, i) => ({ key: `excecao-${i}`, label: `${p.tipo === 'ESCALA' ? 'Escala de Carros' : 'Soltura'}: ${p.nome} · ${dateRange(p.contexto)}`, itens: p.itens })),
     ...(kind === 'ESCALA' && createMode === 'DATA' ? sameDayReleaseBases(catalog.excecoes, garagem, date) : []),
   ] : [];
+  const createDayType = createMode === 'DATA' && date && date === endDate ? defaultScheduleSelection(date).dayType : createDays;
   function begin() {
-    if (!name.trim() || createMode === 'DATA' && !date) { toast.error('Informe o nome e a data.'); return; }
-    const dayType = createMode === 'DATA' ? defaultScheduleSelection(date).dayType : createDays;
+    if (!name.trim() || createMode === 'DATA' && (!date || !endDate || endDate < date)) { toast.error('Informe o nome e datas válidas.'); return; }
+    const dayType = createDayType;
     const source = bases.find(b => b.key === base);
     if (base && !source) { toast.error('Selecione novamente a base para a data escolhida.'); return; }
     beginEdit({ tipo: kind, nome: name.trim(), revisao: 0, funcionamento: createMode,
-      contexto: { garagem, escalaTipo: dayType, turno: dayType === 'SEG_SEX' ? kind === 'ESCALA' ? 'MATUTINO' : turn : 'PADRAO', dataOperacao: createMode === 'DATA' ? date : '' },
+      contexto: { garagem, escalaTipo: dayType, turno: dayType === 'SEG_SEX' ? kind === 'ESCALA' ? 'MATUTINO' : turn : 'PADRAO', dataOperacao: createMode === 'DATA' ? date : '', ...(createMode === 'DATA' ? { dataOperacaoFinal: endDate } : {}) },
       itens: source ? copyTrafficBase(source.itens, maintenanceOperationId).map(row => ({ ...row,
         carroProgramado: kind === 'SOLTURA' && turn === 'VESPERTINO' && dayType === 'SEG_SEX' ? '' : row.carroProgramado })) : [] }, true);
     setDirty(true); setCreating(false);
@@ -154,7 +162,7 @@ export function TrafegoPage() {
     try {
       const copy = { ...draft, funcionamento: mode, revisao: 0, origem: undefined,
         itens: copyTrafficBase(draft.itens, maintenanceOperationId) };
-      setDraft(mode === 'DATA' ? changeTrafficDate(copy, blankDate()) : { ...copy, contexto: { ...copy.contexto, dataOperacao: '' } });
+      setDraft(mode === 'DATA' ? changeTrafficDate({ ...copy, contexto: { ...copy.contexto, dataOperacaoFinal: undefined } }, blankDate()) : { ...copy, contexto: { ...copy.contexto, dataOperacao: '' } });
       setPendingRows(current => new Set(copy.itens.filter((_, index) => current.has(draft.itens[index].id)).map(row => row.id)));
       setDirty(true);
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Não foi possível copiar.'); }
@@ -165,16 +173,19 @@ export function TrafegoPage() {
   if (draft) return <main className="mx-auto max-w-[1600px] space-y-5 p-4 md:p-8">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div><Button variant="ghost" onClick={back} disabled={saving}><ArrowLeft className="mr-2 h-4 w-4" />Voltar</Button><h1 className="mt-2 text-2xl font-bold">Editar {draft.tipo === 'ESCALA' ? 'escala' : 'soltura'}</h1>
-        <p className="mt-1 text-sm text-muted-foreground">{draft.contexto.garagem} · {draft.funcionamento === 'RECORRENTE' ? 'Recorrente' : draft.contexto.dataOperacao.split('-').reverse().join('/')} · {days[draft.contexto.escalaTipo]} · {draft.contexto.turno.toLowerCase()} · {draft.itens.length} viagens</p></div>
+        <p className="mt-1 text-sm text-muted-foreground">{draft.contexto.garagem} · {draft.funcionamento === 'RECORRENTE' ? 'Recorrente' : dateRange(draft.contexto)} · {days[draft.contexto.escalaTipo]} · {draft.contexto.turno.toLowerCase()} · {draft.itens.length} viagens</p></div>
       <Button onClick={() => void save()} disabled={saving || !dirty || draft.itens.some(row => pendingRows.has(row.id))} className="rounded-full bg-[#164E3A] text-white hover:bg-[#113C2D]"><Save className="mr-2 h-4 w-4" />{saving ? 'Salvando…' : 'Salvar programação'}</Button>
     </header>
     <section className={card}><label className="text-sm font-medium" htmlFor="traffic-name">Nome</label><Input id="traffic-name" value={draft.nome} maxLength={150} disabled={saving} onChange={e => { setDraft({ ...draft, nome: e.target.value }); setDirty(true); }} />
       <fieldset disabled={saving} className="mt-4 grid gap-4 md:grid-cols-2">
-        <label className="space-y-1 text-sm"><span>Funcionamento</span><select className={select} value={draft.funcionamento} onChange={e => changeFunction(e.target.value as 'RECORRENTE' | 'DATA')}><option value="RECORRENTE">Recorrente</option><option value="DATA">Uma data específica</option></select></label>
-        {draft.funcionamento === 'DATA' ? <label className="space-y-1 text-sm"><span>Data de funcionamento</span><Input type="date" required min={draft.tipo === 'ESCALA' ? blankDate() : today()} value={draft.contexto.dataOperacao} onChange={e => { setDraft(changeTrafficDate(draft, e.target.value)); setDirty(true); }} /></label>
-          : <label className="space-y-1 text-sm"><span>Dias de funcionamento</span><select className={select} value={draft.contexto.escalaTipo} onChange={e => {
+        <label className="space-y-1 text-sm"><span>Funcionamento</span><select className={select} value={draft.funcionamento} onChange={e => changeFunction(e.target.value as 'RECORRENTE' | 'DATA')}><option value="RECORRENTE">Recorrente</option><option value="DATA">Data ou período</option></select></label>
+        {draft.funcionamento === 'DATA' ? <><label className="space-y-1 text-sm"><span>Data inicial</span><Input type="date" required min={draft.tipo === 'ESCALA' ? blankDate() : today()} value={draft.contexto.dataOperacao} onChange={e => { setDraft(changeTrafficDate(draft, e.target.value)); setDirty(true); }} /></label>
+          <label className="space-y-1 text-sm"><span>Data final</span><Input type="date" required min={draft.contexto.dataOperacao} value={draft.contexto.dataOperacaoFinal ?? draft.contexto.dataOperacao} onChange={e => { setDraft({ ...draft, contexto: { ...draft.contexto, dataOperacaoFinal: e.target.value } }); setDirty(true); }} /></label>
+        </> : null}
+        {(draft.funcionamento === 'RECORRENTE' || (draft.contexto.dataOperacaoFinal ?? '') > draft.contexto.dataOperacao) && <label className="space-y-1 text-sm"><span>Dias de funcionamento</span><select className={select} value={draft.contexto.escalaTipo} onChange={e => {
             const escalaTipo = e.target.value as TrafficCommand['contexto']['escalaTipo'];
-            setDraft({ ...draft, revisao: 0, contexto: { ...draft.contexto, escalaTipo, turno: escalaTipo === 'SEG_SEX' ? 'MATUTINO' : 'PADRAO' } }); setDirty(true);
+            const turno = escalaTipo !== 'SEG_SEX' ? 'PADRAO' : draft.contexto.turno === 'PADRAO' ? 'MATUTINO' : draft.contexto.turno;
+            setDraft({ ...draft, revisao: draft.funcionamento === 'RECORRENTE' ? 0 : draft.revisao, contexto: { ...draft.contexto, escalaTipo, turno } }); setDirty(true);
           }}><option value="SEG_SEX">Segunda a sexta-feira</option><option value="SABADO">Sábado</option><option value="DOM_FER">Domingo / feriado</option></select></label>}
         {draft.tipo === 'SOLTURA' && draft.contexto.escalaTipo === 'SEG_SEX' && <label className="space-y-1 text-sm"><span>Turno</span><select className={select} value={draft.contexto.turno} onChange={e => {
           const turno = e.target.value as 'MATUTINO' | 'VESPERTINO';
@@ -191,7 +202,7 @@ export function TrafegoPage() {
             {!scaleLinks.length && draft.origemCarros === 'ESCALA' && <option value="indisponivel" disabled>Escala vinculada indisponível no catálogo</option>}
           </select>
         </label>
-        <p className="mt-2 text-sm text-muted-foreground">São exibidas somente Escalas da mesma garagem e tipo de dia. Para vincular uma Escala especial, selecione “Uma data específica” e informe o mesmo dia. Se houver Escala especial para essa data, ela tem prioridade sobre a recorrente. No recorrente, o vínculo acompanha a Escala utilizada em cada data.</p>
+        <p className="mt-2 text-sm text-muted-foreground">São exibidas somente Escalas da mesma garagem e tipo de dia. Os carros programados acompanham a Escala vigente em cada data.</p>
         <p className="mt-2 text-sm text-muted-foreground">{draft.origemCarros === 'ESCALA' ? 'Mantém estas linhas e horários. Todos os carros vêm da Escala finalizada da mesma data, garagem e tipo de dia, pela linha e tabela, incluindo substitutos. Sem correspondência única, a viagem fica sem carro programado. Os carros cadastrados neste modelo ficam guardados, mas não são usados enquanto o vínculo estiver ativo.' : draft.funcionamento === 'DATA' ? 'Nesta exceção, os carros programados são os informados abaixo.' : 'No recorrente, carros programados em branco seguem a Escala finalizada.'} A operação continua exigindo CI e Escala finalizadas.</p>
       </>}</section>
     <section className={card}>
@@ -224,17 +235,18 @@ export function TrafegoPage() {
     <div className="flex items-center gap-3"><label htmlFor="traffic-garage" className="text-sm">Garagem</label><select id="traffic-garage" className={`${select} max-w-40`} value={garagem} disabled={user?.role !== 'ADMIN' || loading} onChange={e => setGaragem(e.target.value as 'VCG' | 'VCM')}><option>VCG</option><option>VCM</option></select><Button variant="outline" disabled={loading} onClick={() => void load()}>Recarregar</Button></div>
     {loading && <p role="status">Carregando programações…</p>}{error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-rose-700">{error}</p>}
     {catalog && <div className="grid gap-6 lg:grid-cols-2">{(['ESCALA', 'SOLTURA'] as const).map(type => <section key={type} className="space-y-3"><h2 className="flex items-center gap-2 text-xl font-semibold">{type === 'ESCALA' ? <CalendarClock className="h-5 w-5" /> : <Bus className="h-5 w-5" />}{type === 'ESCALA' ? 'Escalas' : 'Solturas'}</h2>
-      {catalog.excecoes.filter(item => item.tipo === type).map(item => <article key={JSON.stringify(item.contexto)} className={card}><div className="mb-3 flex items-center justify-between gap-3"><h3 className="font-semibold">{item.nome}</h3><span className="rounded-full bg-emerald-50 px-3 py-1 text-xs text-emerald-800">Exceção por data</span></div><p className="text-sm text-muted-foreground">{item.contexto.dataOperacao.split('-').reverse().join('/')} · {days[item.contexto.escalaTipo]} · {item.contexto.turno.toLowerCase()} · {item.itens.length} viagens</p>{item.tipo === 'SOLTURA' && <p className="mt-2 text-sm text-muted-foreground"><span className="font-medium text-foreground">Escala vinculada:</span> {scaleLinkDescription(item)}</p>}<Button variant="outline" className="mt-4 rounded-full" onClick={() => beginEdit(editDatedTraffic(item))}><Pencil className="mr-2 h-4 w-4" />Editar</Button></article>)}
+      {catalog.excecoes.filter(item => item.tipo === type).map(item => <article key={JSON.stringify(item.contexto)} className={card}><div className="mb-3 flex items-center justify-between gap-3"><h3 className="font-semibold">{item.nome}</h3><span className="rounded-full bg-emerald-50 px-3 py-1 text-xs text-emerald-800">{item.contexto.dataOperacaoFinal && item.contexto.dataOperacaoFinal !== item.contexto.dataOperacao ? 'Programação por período' : 'Exceção por data'}</span></div><p className="text-sm text-muted-foreground">{dateRange(item.contexto)} · {days[item.contexto.escalaTipo]} · {item.contexto.turno.toLowerCase()} · {item.itens.length} viagens</p>{item.tipo === 'SOLTURA' && <p className="mt-2 text-sm text-muted-foreground"><span className="font-medium text-foreground">Escala vinculada:</span> {scaleLinkDescription(item)}</p>}<Button variant="outline" className="mt-4 rounded-full" onClick={() => beginEdit(editDatedTraffic(item))}><Pencil className="mr-2 h-4 w-4" />Editar</Button></article>)}
       {catalog.padroes.filter(item => item.tipo === type).map(item => <article key={item.chave} className={card}><h3 className="font-semibold">{item.nome}</h3><p className="mt-2 text-sm text-muted-foreground">Recorrente · {days[item.contexto.escalaTipo]} · {item.contexto.turno.toLowerCase()} · {item.itens.length} viagens</p>{item.tipo === 'SOLTURA' && <p className="mt-2 text-sm text-muted-foreground"><span className="font-medium text-foreground">Escala vinculada:</span> {scaleLinkDescription(item)}</p>}<Button variant="outline" className="mt-4 rounded-full" onClick={() => openModel(item)}><Pencil className="mr-2 h-4 w-4" />Editar</Button></article>)}
     </section>)}</div>}
-    <Dialog open={creating} onOpenChange={setCreating}><DialogContent className="max-h-[90vh] overflow-y-auto rounded-2xl"><DialogTitle>Criar escala ou soltura</DialogTitle><DialogDescription>Escolha a data e comece do zero ou copie uma programação.</DialogDescription>
+    <Dialog open={creating} onOpenChange={setCreating}><DialogContent className="max-h-[90vh] overflow-y-auto rounded-2xl"><DialogTitle>Criar escala ou soltura</DialogTitle><DialogDescription>Escolha as datas e comece do zero ou copie uma programação.</DialogDescription>
       <form className="space-y-4" onSubmit={e => { e.preventDefault(); begin(); }}>
         <label className="block space-y-1 text-sm"><span>O que deseja criar?</span><select className={select} value={kind} onChange={e => { setKind(e.target.value as typeof kind); setBase(''); setTurn('MATUTINO'); }}><option value="ESCALA">Escala de carros</option><option value="SOLTURA">Soltura</option></select></label>
-        <label className="block space-y-1 text-sm"><span>Funcionamento</span><select className={select} value={createMode} onChange={e => { setCreateMode(e.target.value as 'DATA' | 'RECORRENTE'); setBase(''); }}><option value="DATA">Uma data específica</option><option value="RECORRENTE">Recorrente</option></select></label>
-        {createMode === 'RECORRENTE' && <label className="block space-y-1 text-sm"><span>Dias de funcionamento</span><select className={select} value={createDays} onChange={e => setCreateDays(e.target.value as typeof createDays)}><option value="SEG_SEX">Segunda a sexta-feira</option><option value="SABADO">Sábado</option><option value="DOM_FER">Domingo / feriado</option></select></label>}
+        <label className="block space-y-1 text-sm"><span>Funcionamento</span><select className={select} value={createMode} onChange={e => { setCreateMode(e.target.value as 'DATA' | 'RECORRENTE'); setBase(''); }}><option value="DATA">Data ou período</option><option value="RECORRENTE">Recorrente</option></select></label>
+        {(createMode === 'RECORRENTE' || date !== endDate) && <label className="block space-y-1 text-sm"><span>Dias de funcionamento</span><select className={select} value={createDays} onChange={e => setCreateDays(e.target.value as typeof createDays)}><option value="SEG_SEX">Segunda a sexta-feira</option><option value="SABADO">Sábado</option><option value="DOM_FER">Domingo / feriado</option></select></label>}
         <label className="block space-y-1 text-sm"><span>Nome da {kind === 'ESCALA' ? 'escala' : 'soltura'}</span><Input required maxLength={150} value={name} onChange={e => setName(e.target.value)} placeholder="Ex.: Operação especial de segunda" /></label>
-        {createMode === 'DATA' && <label className="block space-y-1 text-sm"><span>Para que dia será usada?</span><Input type="date" required min={kind === 'ESCALA' ? blankDate() : today()} value={date} onChange={e => { setDate(e.target.value); if (base.startsWith('soltura-dia:')) setBase(''); }} /></label>}
-        {kind === 'SOLTURA' && (createMode === 'RECORRENTE' ? createDays === 'SEG_SEX' : date && defaultScheduleSelection(date).dayType === 'SEG_SEX') && <label className="block space-y-1 text-sm"><span>Turno</span><select className={select} value={turn} onChange={e => setTurn(e.target.value as typeof turn)}><option value="MATUTINO">Matutino</option><option value="VESPERTINO">Vespertino</option></select></label>}
+        {createMode === 'DATA' && <label className="block space-y-1 text-sm"><span>Data inicial</span><Input type="date" required min={kind === 'ESCALA' ? blankDate() : today()} value={date} onChange={e => { setDate(e.target.value); if (date === endDate || e.target.value > endDate) setEndDate(e.target.value); if (e.target.value && date === endDate) setCreateDays(defaultScheduleSelection(e.target.value).dayType); if (base.startsWith('soltura-dia:')) setBase(''); }} /></label>}
+        {createMode === 'DATA' && <label className="block space-y-1 text-sm"><span>Data final</span><Input type="date" required min={date} value={endDate} onChange={e => setEndDate(e.target.value)} /></label>}
+        {kind === 'SOLTURA' && createDayType === 'SEG_SEX' && <label className="block space-y-1 text-sm"><span>Turno</span><select className={select} value={turn} onChange={e => setTurn(e.target.value as typeof turn)}><option value="MATUTINO">Matutino</option><option value="VESPERTINO">Vespertino</option></select></label>}
         <label className="block space-y-1 text-sm"><span>Como deseja começar?</span><select className={select} value={base} onChange={e => setBase(e.target.value)}><option value="">Criar do zero</option>{bases.map(item => <option key={item.key} value={item.key}>Usar como base: {item.label}</option>)}</select></label>
           {kind === 'SOLTURA' && <p className="text-sm text-muted-foreground">Você pode copiar outra Soltura ou uma Escala de Carros da mesma garagem. A cópia mantém linhas, carros e horários para edição, sem alterar a origem. No vespertino, os carros programados ficam vazios. O vínculo com a Escala é configurado separadamente no editor.</p>}
         {kind === 'ESCALA' && createMode === 'DATA' && <p className="text-sm text-muted-foreground">{catalog && sameDayReleaseBases(catalog.excecoes, garagem, date).length
