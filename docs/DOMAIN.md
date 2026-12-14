@@ -1,5 +1,12 @@
 # Domain model e entendimento operacional atual
 
+## Viagens especiais sem tabela — 14/12/2026
+
+Na programação e nos despachos pela folha oficial, ESPECIAL SISEP e
+ESPECIAL VCM podem ter tabela em branco. A exceção vale pelo nome exato
+da viagem, além da regra existente para fretamento. Carro programado e
+saída da garagem também podem ficar em branco.
+
 ## Programação especial de Escala e Soltura por período — 08/12/2026
 
 Tráfego aceita uma data inicial e uma data final inclusivas. Datas iguais
@@ -13,7 +20,18 @@ sobrepor, inclusive nas datas de início e fim. Uma pontual pode cair dentro
 de um período, inclusive no mesmo início. Cada folha mantém sua data e seus
 registros de operação. A gravação da programação continua sujeita às
 permissões e datas existentes. Se já houver operação iniciada no intervalo
-da origem ou do destino no mesmo contexto, a gravação é recusada.
+da origem ou do destino no mesmo contexto, a gravação é recusada, salvo
+o ajuste da vigência de uma programação por período da Soltura já iniciada.
+
+Nesse ajuste, o operador escolhe a data de aplicação dentro da vigência,
+a partir de hoje na garagem. Se houver folha ou lançamento no intervalo
+que receberia as mudanças, o Tráfego recusa o ajuste e indica a data da
+última operação encontrada para que o operador escolha o próximo dia de
+operação. A data final e o contexto são mantidos. Quando a aplicação
+começa após a data inicial, a vigência anterior termina na véspera e mantém
+a grade original. A nova vigência recebe a grade editada. A conferência
+da revisão, as verificações operacionais e a gravação ocorrem na mesma
+transação, com bloqueios compatíveis com o início da Soltura.
 
 O SQL revisável em `docs/sql/2026-12-08-trafego-programacao-periodo.sql`
 adiciona a data final e preenche as exceções existentes com a própria data

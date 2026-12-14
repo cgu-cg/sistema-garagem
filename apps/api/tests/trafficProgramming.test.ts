@@ -62,6 +62,30 @@ function fixture() {
   };
   return { db, data, locks };
 }
+test('edita periodo de Soltura iniciado sem trocar a grade anterior', async () => {
+  const f = fixture();
+  const origem = { ...context, dataOperacaoFinal: '2026-11-13' };
+  const source = { ...command, tipo: 'SOLTURA', contexto: origem };
+  await saveTraffic(f.db, 1, source, now);
+  const draft = { ...source, origem, revisao: 1, contexto: { ...origem, dataOperacao: '2026-11-11' },
+    itens: [{ ...row, saidaGaragem: '05:00' }] };
+  const clock = () => new Date('2026-11-11T16:00:00Z');
+
+  f.data.sheet = { dataOperacao: '2026-11-11' };
+  await assert.rejects(saveTraffic(f.db, 1, draft, clock), /11\/11\/2026/);
+  assert.equal(f.data.rows.length, 1);
+  assert.equal(f.data.rows[0].dataOperacaoFinal, origem.dataOperacaoFinal);
+
+  f.data.sheet = null;
+  const saved = await saveTraffic(f.db, 1, draft, clock);
+  assert.equal(saved.revisao, 1);
+  assert.equal(f.data.rows[0].revisao, 2);
+  assert.equal(f.data.rows[0].dataOperacaoFinal, '2026-11-10');
+  assert.equal((await dateProgramming(f.db, 'SOLTURA', { ...context, dataOperacao: '2026-11-10' }))[0].saidaGaragem, '04:20');
+  assert.equal((await dateProgramming(f.db, 'SOLTURA', draft.contexto))[0].saidaGaragem, '05:00');
+  await assert.rejects(saveTraffic(f.db, 1, draft, clock), /origem/);
+});
+
 const fleet = async () => ({ source: 'real', data: [{ idCarro: 4000, prefixo: '4000', garagem: 2, garagemNome: 'VCG' }] });
 
 test('permissão de Tráfego exige ADMIN ou Soltura com garagem, inclusive nos aliases', async () => {
@@ -365,6 +389,17 @@ test('schemas espelhados validam campos, datas, turno, IDs duplicados e catálog
     assert.equal(clientSchema.safeParse(value).success, trafficCommandSchema.safeParse(value).success);
   assert.ok(!trafficCommandSchema.safeParse({ ...command, tipo: 'SOLTURA', contexto: { ...context, turno: 'VESPERTINO' } }).success);
   for (const garage of ['VCG', 'VCM'] as const) for (const model of trafficCatalog(garage)) assert.ok(trafficRowsSchema.safeParse(model.itens).success, model.chave);
+});
+
+test('viagens ESPECIAL SISEP e ESPECIAL VCM aceitam tabela em branco nos dois módulos', () => {
+  for (const tipo of ['ESCALA', 'SOLTURA']) {
+    for (const linha of ['ESPECIAL SISEP', 'ESPECIAL VCM', 'ESPECIAL OUTRA']) {
+      const item = { ...row, linha, tipo: 'EXTRA', tabela: '', carroProgramado: '', saidaGaragem: '' };
+      const value = { ...command, tipo, itens: [item] };
+      assert.equal(trafficCommandSchema.safeParse(value).success, linha !== 'ESPECIAL OUTRA');
+      assert.equal(clientSchema.safeParse(value).success, linha !== 'ESPECIAL OUTRA');
+    }
+  }
 });
 
 test('período inclusivo, pontual prioritária e isolamento de contexto', async () => {

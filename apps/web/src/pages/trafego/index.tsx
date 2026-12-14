@@ -170,24 +170,33 @@ export function TrafegoPage() {
 
   const rowFields = fields.filter(([key]) => key !== 'carroProgramado' || draft?.tipo !== 'SOLTURA' || draft.contexto.turno !== 'VESPERTINO' && draft.origemCarros !== 'ESCALA');
   const scaleLinks = trafficScaleLinkOptions(catalog, draft);
+  const activeRelease = draft?.funcionamento === 'DATA' && draft.tipo === 'SOLTURA'
+    && draft.origem && draft.origem.dataOperacao <= today()
+    && (draft.origem.dataOperacaoFinal ?? '') > draft.origem.dataOperacao
+    && (draft.origem.dataOperacaoFinal ?? '') >= today();
+  const canApply = !activeRelease || Boolean(draft && draft.contexto.dataOperacao >= today()
+    && draft.contexto.dataOperacao <= (draft.origem?.dataOperacaoFinal ?? ''));
   if (draft) return <main className="mx-auto max-w-[1600px] space-y-5 p-4 md:p-8">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div><Button variant="ghost" onClick={back} disabled={saving}><ArrowLeft className="mr-2 h-4 w-4" />Voltar</Button><h1 className="mt-2 text-2xl font-bold">Editar {draft.tipo === 'ESCALA' ? 'escala' : 'soltura'}</h1>
         <p className="mt-1 text-sm text-muted-foreground">{draft.contexto.garagem} · {draft.funcionamento === 'RECORRENTE' ? 'Recorrente' : dateRange(draft.contexto)} · {days[draft.contexto.escalaTipo]} · {draft.contexto.turno.toLowerCase()} · {draft.itens.length} viagens</p></div>
-      <Button onClick={() => void save()} disabled={saving || !dirty || draft.itens.some(row => pendingRows.has(row.id))} className="rounded-full bg-[#164E3A] text-white hover:bg-[#113C2D]"><Save className="mr-2 h-4 w-4" />{saving ? 'Salvando…' : 'Salvar programação'}</Button>
+      <Button onClick={() => void save()} disabled={saving || !dirty || !canApply || draft.itens.some(row => pendingRows.has(row.id))} className="rounded-full bg-[#164E3A] text-white hover:bg-[#113C2D]"><Save className="mr-2 h-4 w-4" />{saving ? 'Salvando…' : 'Salvar programação'}</Button>
     </header>
     <section className={card}><label className="text-sm font-medium" htmlFor="traffic-name">Nome</label><Input id="traffic-name" value={draft.nome} maxLength={150} disabled={saving} onChange={e => { setDraft({ ...draft, nome: e.target.value }); setDirty(true); }} />
       <fieldset disabled={saving} className="mt-4 grid gap-4 md:grid-cols-2">
         <label className="space-y-1 text-sm"><span>Funcionamento</span><select className={select} value={draft.funcionamento} onChange={e => changeFunction(e.target.value as 'RECORRENTE' | 'DATA')}><option value="RECORRENTE">Recorrente</option><option value="DATA">Data ou período</option></select></label>
-        {draft.funcionamento === 'DATA' ? <><label className="space-y-1 text-sm"><span>Data inicial</span><Input type="date" required min={draft.tipo === 'ESCALA' ? blankDate() : today()} value={draft.contexto.dataOperacao} onChange={e => { setDraft(changeTrafficDate(draft, e.target.value)); setDirty(true); }} /></label>
+        {activeRelease ? <label className="space-y-1 text-sm"><span>Aplicar alterações a partir de</span><Input type="date" required min={today()} max={draft.origem?.dataOperacaoFinal} value={draft.contexto.dataOperacao === draft.origem?.dataOperacao && draft.contexto.dataOperacao < today() ? "" : draft.contexto.dataOperacao} onChange={e => {
+          setDraft({ ...draft, contexto: { ...draft.contexto, dataOperacao: e.target.value } }); setDirty(true);
+        }} /><span className="block text-muted-foreground">A grade anterior vale até a véspera da data escolhida. Se já houver soltura aberta, escolha o próximo dia de operação.</span></label>
+        : draft.funcionamento === 'DATA' ? <><label className="space-y-1 text-sm"><span>Data inicial</span><Input type="date" required min={draft.tipo === 'ESCALA' ? blankDate() : today()} value={draft.contexto.dataOperacao} onChange={e => { setDraft(changeTrafficDate(draft, e.target.value)); setDirty(true); }} /></label>
           <label className="space-y-1 text-sm"><span>Data final</span><Input type="date" required min={draft.contexto.dataOperacao} value={draft.contexto.dataOperacaoFinal ?? draft.contexto.dataOperacao} onChange={e => { setDraft({ ...draft, contexto: { ...draft.contexto, dataOperacaoFinal: e.target.value } }); setDirty(true); }} /></label>
         </> : null}
-        {(draft.funcionamento === 'RECORRENTE' || (draft.contexto.dataOperacaoFinal ?? '') > draft.contexto.dataOperacao) && <label className="space-y-1 text-sm"><span>Dias de funcionamento</span><select className={select} value={draft.contexto.escalaTipo} onChange={e => {
+        {(draft.funcionamento === 'RECORRENTE' || (draft.contexto.dataOperacaoFinal ?? '') > draft.contexto.dataOperacao) && <label className="space-y-1 text-sm"><span>Dias de funcionamento</span><select className={select} disabled={Boolean(activeRelease)} value={draft.contexto.escalaTipo} onChange={e => {
             const escalaTipo = e.target.value as TrafficCommand['contexto']['escalaTipo'];
             const turno = escalaTipo !== 'SEG_SEX' ? 'PADRAO' : draft.contexto.turno === 'PADRAO' ? 'MATUTINO' : draft.contexto.turno;
             setDraft({ ...draft, revisao: draft.funcionamento === 'RECORRENTE' ? 0 : draft.revisao, contexto: { ...draft.contexto, escalaTipo, turno } }); setDirty(true);
           }}><option value="SEG_SEX">Segunda a sexta-feira</option><option value="SABADO">Sábado</option><option value="DOM_FER">Domingo / feriado</option></select></label>}
-        {draft.tipo === 'SOLTURA' && draft.contexto.escalaTipo === 'SEG_SEX' && <label className="space-y-1 text-sm"><span>Turno</span><select className={select} value={draft.contexto.turno} onChange={e => {
+        {draft.tipo === 'SOLTURA' && draft.contexto.escalaTipo === 'SEG_SEX' && <label className="space-y-1 text-sm"><span>Turno</span><select className={select} disabled={Boolean(activeRelease)} value={draft.contexto.turno} onChange={e => {
           const turno = e.target.value as 'MATUTINO' | 'VESPERTINO';
             setDraft({ ...draft, origemCarros: turno === 'VESPERTINO' ? undefined : draft.origemCarros, revisao: draft.funcionamento === 'RECORRENTE' ? 0 : draft.revisao, contexto: { ...draft.contexto, turno },
             itens: turno === 'VESPERTINO' ? draft.itens.map(row => ({ ...row, carroProgramado: '' })) : draft.itens }); setDirty(true);

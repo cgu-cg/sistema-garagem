@@ -20,6 +20,7 @@ import { civil, dateValue, enabledGarages, addDays } from './c4Temporal';
 import { notifyC4Updated } from './c4Events';
 import { MvpError, operationalContext } from './mvpTemporal';
 import { createSolturaSchema, createSolturaFields, batchSyncSolturaSchema } from '../utils/schemas';
+import { allowsBlankTrafficTable } from './trafficSchema';
 import { releaseWithdrawals } from './releaseWithdrawals';
 import { appendReleaseExchange, garageDefects } from './releaseVehicleExchange';
 
@@ -129,7 +130,7 @@ export async function writeSafeRelease(db: PrismaClient, userId: number | undefi
       if (releaseSheet.itens.find(row => row.id === i.scheduleId)?.suspensa) throw new AvailabilityError('LINHA_SUSPENSA_REATIVE_ANTES_DE_LIBERAR');
       const row = programming.find(row => row.id === i.scheduleId);
       if (!row || row.linha !== i.linha || row.tabela !== i.tabela) throw new AvailabilityError('VIAGEM_FORA_DO_MOLDE');
-      if (!row.tabela.trim() && row.tipo !== 'FRETAMENTO') throw new AvailabilityError('TABELA_OBRIGATORIA');
+      if (!row.tabela.trim() && !allowsBlankTrafficTable(row)) throw new AvailabilityError('TABELA_OBRIGATORIA');
       const existing = dailyRecords.filter(r => r.scheduleId === i.scheduleId && r.turno === releaseContext.turno && r.escalaTipo === releaseContext.escalaTipo);
       if (existing.length > 1) throw new AvailabilityError('SOLTURA_DUPLICADA_EXISTENTE');
       const released = existing[0] && ['LIBERADO', 'SUBSTITUIDO'].includes(existing[0].status ?? '');
