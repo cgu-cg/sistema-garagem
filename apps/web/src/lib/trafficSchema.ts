@@ -5,13 +5,17 @@ export const trafficDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value 
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }, 'Data inválida.');
 const time = z.string().max(20).refine(value => value === '' || /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value) || value === 'VCM', 'Horário inválido.');
+export function allowsBlankTrafficTable(row: { linha: string; tipo?: string }) {
+  return row.tipo === 'FRETAMENTO' || row.linha === 'ESPECIAL SISEP' || row.linha === 'ESPECIAL VCM';
+}
+
 export const trafficRowSchema = z.object({
   id: z.string().min(1).max(100), ordem: z.number().int().nonnegative().optional(), ordemTerminal: z.number().int().nonnegative().optional(),
   linha: z.string().trim().min(1).max(100), tabela: z.string().trim().max(100),
   carroProgramado: z.string().trim().max(100), saidaGaragem: time, chegadaGaragem: time.optional(),
   inicioLinha: time.optional(), inicioBairro: time.optional(), status: z.literal('PENDENTE').optional(),
   tipo: z.enum(['REGULAR', 'VCM', 'FRETAMENTO', 'EXTRA']).optional(), observacoes: z.string().max(1000).optional(),
-}).strict().refine(row => Boolean(row.tabela) || row.tipo === 'FRETAMENTO', 'Tabela obrigatória, exceto fretamento.');
+}).strict().refine(row => Boolean(row.tabela) || allowsBlankTrafficTable(row), 'Tabela obrigatória, exceto para fretamento e as viagens ESPECIAL SISEP e ESPECIAL VCM.');
 export const trafficRowsSchema = z.array(trafficRowSchema).min(1).max(2000)
   .refine(rows => new Set(rows.map(row => row.id)).size === rows.length, 'Identificadores de viagens duplicados.');
 export const trafficContextSchema = z.object({
