@@ -1,3 +1,4 @@
+import { useAllowAutomaticUpdate } from '@/lib/appVersion';
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth, getDefaultRoute } from "@/stores/auth";
@@ -13,6 +14,7 @@ export function LoginPage() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  useAllowAutomaticUpdate(!email && !password && !loading);
   const { login } = useAuth();
   const navigate = useNavigate();
 

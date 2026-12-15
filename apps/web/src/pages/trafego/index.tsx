@@ -1,3 +1,4 @@
+import { useAllowAutomaticUpdate } from '@/lib/appVersion';
 import { changeTrafficDate, editDatedTraffic, editRecurringTraffic, trafficEditorPayload, type TrafficEditorDraft } from '@/lib/trafficEditor';
 import { useEffect, useRef, useState } from 'react';
 import { Bus, CalendarClock, Plus, Pencil, Trash2, ArrowLeft, Save, Check, GripVertical } from 'lucide-react';
@@ -54,6 +55,7 @@ export function TrafegoPage() {
   const [draft, setDraft] = useState<TrafficEditorDraft | null>(null);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
+  useAllowAutomaticUpdate(!draft && !creating && !saving && !dirty);
   const [pendingRows, setPendingRows] = useState<Set<string>>(new Set());
   const [rowNotice, setRowNotice] = useState('');
   const request = useRef(0);
