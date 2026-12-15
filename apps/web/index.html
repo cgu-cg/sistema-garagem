@@ -27,11 +27,7 @@
     <script type="module" src="/src/main.tsx"></script>
     <script>
       if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.addEventListener('message', function(event) {
-          if (event.data && event.data.type === 'SW_UPDATED') {
-            window.location.reload();
-          }
-        });
+
         window.addEventListener('load', function() {
           navigator.serviceWorker.register('/sw.js');
         });

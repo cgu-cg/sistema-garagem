@@ -48,9 +48,7 @@ self.addEventListener("activate", (event) => {
     )
   );
   self.clients.claim();
-  self.clients.matchAll().then((clients) => {
-    clients.forEach((client) => client.postMessage({ type: "SW_UPDATED" }));
-  });
+
 });
 
 self.addEventListener("fetch", (event) => {
@@ -89,7 +87,7 @@ self.addEventListener("fetch", (event) => {
   // 3. Navigation requests (HTML pages)
   if (request.mode === "navigate") {
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: "no-store" })
         .then((response) => {
           if (response.ok) {
             const clone = response.clone();

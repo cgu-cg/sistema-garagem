@@ -115,6 +115,14 @@ docker compose up --build
 O Compose publica a API na porta `3001` e o frontend/Nginx na porta `5173`.
 O Nginx encaminha requisições `/api` para a API.
 
+Cada build de produção do frontend publica um identificador em `/app-version`.
+Abas abertas consultam esse endpoint ao voltar ao foco e a cada minuto,
+com a aba visível. Login, início e listagem de Tráfego permitem recarga
+automática após 15 segundos sem interação, quando a tela sinaliza que
+está livre. Nas outras telas, o aviso permite atualizar após concluir o
+trabalho. O HTML é revalidado no Nginx e o service worker mantém o shell
+em cache para uso offline.
+
 ## Documentação
 
 - [Arquitetura](docs/ARCHITECTURE.md)

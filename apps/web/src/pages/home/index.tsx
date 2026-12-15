@@ -1,3 +1,4 @@
+import { useAllowAutomaticUpdate } from '@/lib/appVersion';
 import { CiSummaryCard } from './CiSummaryCard';
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -64,6 +65,8 @@ export function HomePage() {
   ]);
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [showNewTaskInput, setShowNewTaskInput] = useState(false);
+  const [tasksChanged, setTasksChanged] = useState(false);
+  useAllowAutomaticUpdate(!showNewTaskInput && !newTaskTitle && !tasksChanged);
 
   const [stats, setStats] = useState<DashboardStats>({
     totalLitrosHoje: 0,
@@ -160,6 +163,7 @@ export function HomePage() {
 
   // Toggle Task
   const toggleTask = (id: string) => {
+    setTasksChanged(true);
     setTasks(prev => prev.map(t => t.id === id ? { ...t, completed: !t.completed } : t));
   };
 
@@ -175,6 +179,7 @@ export function HomePage() {
       completed: false,
       priority: "normal"
     };
+    setTasksChanged(true);
     setTasks(prev => [newTask, ...prev]);
     setNewTaskTitle("");
     setShowNewTaskInput(false);
