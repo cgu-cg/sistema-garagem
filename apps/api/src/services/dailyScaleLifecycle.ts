@@ -9,7 +9,7 @@ export const scaleCiSourceSchema = z.object({
 }).strict();
 export const scaleLifecycleSchema = z.object({
   status: z.enum(['EM_PREPARACAO', 'FINALIZADA']), iniciadaEm: z.string().datetime(),
-  finalizadaEm: z.string().datetime().nullable(), fonteCI: scaleCiSourceSchema,
+  finalizadaEm: z.string().datetime().nullable(), fonteCI: scaleCiSourceSchema, fechamentoAutomaticoEm: z.string().datetime().optional(),
 }).strict();
 export type ScaleLifecycle = z.infer<typeof scaleLifecycleSchema>;
 export type ScaleOperation = 'iniciar' | 'finalizar' | 'reabrir';

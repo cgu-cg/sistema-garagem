@@ -1,4 +1,38 @@
 # Domain model e entendimento operacional atual
+## Fechamento automático da CI às 23:50 — 17/12/2026
+
+Regra aprovada para a rotina da madrugada. A CI segue em ordem de data por
+garagem. A CI já finalizada permanece fechada. A CI em preparação é finalizada
+com os dados já lançados. Para cada data ausente após a última CI finalizada,
+o sistema copia a CI da véspera usando a mesma regra do início manual e
+finaliza antes de avançar à data seguinte. Sem CI finalizada de origem,
+a montagem da sequência exige regularizar a primeira folha.
+
+A finalização automática é identificada na referência de origem e usa a
+data real da execução. A folha de origem fica vinculada na criação. O
+agendamento prepara a próxima data às 23:50 no fuso America/Campo_Grande.
+A Escala aberta fica no contexto escolhido pelo operador. Sem Escala aberta,
+a programação Domingo/Feriado cadastrada para a data tem prioridade,
+inclusive quando definida por período. A grade do contexto segue a prioridade
+normal de exceção pontual, programação por período, recorrente e molde.
+Ao iniciar uma Soltura que dependa de CI ou Escala finalizada automaticamente,
+o operador confirma o aviso. A confirmação é gravada na folha, com o usuário
+e o horário do evento de início.
+
+### Revisão histórica do fechamento automático
+
+A regularização vale exclusivamente para a data selecionada. A fotografia
+operacional, as folhas derivadas e os despachos preservam os dados utilizados.
+A abertura de outra folha usa a fotografia operacional finalizada como
+origem. Na consulta histórica, o usuário pode identificar e consultar a
+correção e a fotografia correspondente.
+
+O [SQL para revisão](sql/2026-12-17-revisao-fechamento-noturno.sql) define um registro de revisão
+vinculado à CI ou à Escala finalizada automaticamente. Cada decisão guarda
+a folha de origem, o usuário responsável, a data real da decisão e a ação
+de regularizar ou manter. A regularização guarda o motivo e a versão
+corrigida. A autorização é conferida pelo backend no escopo da garagem.
+
 
 ## Viagens especiais sem tabela — 14/12/2026
 

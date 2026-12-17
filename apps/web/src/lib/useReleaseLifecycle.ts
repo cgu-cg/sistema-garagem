@@ -29,10 +29,10 @@ export function useReleaseLifecycle(context: DailyEscala['contexto'], enabled: b
   const data = state?.key === key ? state.data : null;
   return { data, error, pending: mutating || (loading && !data),
     reload: () => refresh.current(),
-    change: async (operacao: 'iniciar' | 'finalizar' | 'reabrir') => {
+    change: async (operacao: 'iniciar' | 'finalizar' | 'reabrir', confirmarFechamentoAutomatico?: string) => {
       if (writing.current || state?.key !== key) return false;
       writing.current = true; setMutating(true); ++sequence.current;
-      try { const data = await changeReleaseLifecycle(context, state.data.revisao, operacao);
+      try { const data = await changeReleaseLifecycle(context, state.data.revisao, operacao, confirmarFechamentoAutomatico);
         if (liveKey.current === key) { setState({ key, data }); setError(''); }
         return true;
       } finally { writing.current = false; setMutating(false); setLoading(false); void refresh.current(); }

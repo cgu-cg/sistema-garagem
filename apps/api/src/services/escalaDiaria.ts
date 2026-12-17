@@ -112,7 +112,8 @@ async function nextScaleStarted(tx: Pick<PrismaClient, 'escalaDiaria'>, contexto
 }
 function flowView(lifecycle: ScaleLifecycle | null, exists: boolean, ciFinalizada: boolean, proximaIniciada: boolean) {
   return { status: lifecycle?.status ?? (exists ? 'LEGADO' as const : 'NAO_INICIADA' as const), ciFinalizada, proximaIniciada,
-    iniciadaEm: lifecycle?.iniciadaEm ?? null, finalizadaEm: lifecycle?.finalizadaEm ?? null };
+    iniciadaEm: lifecycle?.iniciadaEm ?? null, finalizadaEm: lifecycle?.finalizadaEm ?? null,
+    ...(lifecycle?.fechamentoAutomaticoEm ? { fechamentoAutomaticoEm: lifecycle.fechamentoAutomaticoEm } : {}) };
 }
 export async function readEscalaDiaria(db: PrismaClient, value: unknown, userId: number | undefined, loadFleet: FleetLoader = officialFleet, loadColors: ColorLoader = loadColorCache) {
   const contexto = parseDailyContext(value);
@@ -120,7 +121,16 @@ export async function readEscalaDiaria(db: PrismaClient, value: unknown, userId:
   const frota = officialGarageFleet(await loadFleet(), contexto.garagem), colorCache = await loadColors();
   // A dica e somente para ordenar leituras CI da mais antiga para a mais nova.
   // O registro oficial e relido dentro da transacao; nunca se projeta a dica.
-  const hint = await db.escalaDiaria.findUnique({ where: selector(contexto) });
+  const dataAnterior = addDays(contexto.dataOperacao, -1);
+  const [hint, previousScale] = await Promise.all([
+    db.escalaDiaria.findUnique({ where: selector(contexto) }),
+    db.escalaDiaria.findFirst({ where: { garagem: contexto.garagem, dataOperacao: dataAnterior },
+      orderBy: { updatedAt: 'desc' } }),
+  ]);
+  const fechamentoAutomaticoAnterior = previousScale?.dataOperacao === dataAnterior && previousScale.conteudo?.includes('"fechamentoAutomaticoEm"')
+    && parseStoredDailyScale(previousScale.conteudo, parseDailyContext({
+      garagem: contexto.garagem, escalaTipo: previousScale.escalaTipo, turno: previousScale.turno, dataOperacao: dataAnterior,
+    })).fluxo?.fechamentoAutomaticoEm ? dataAnterior : undefined;
   const hintState = parseStoredDailyScale(hint?.conteudo, contexto);
   const mayNeedPrevious = !hint || Boolean(hintState.fluxo && hintState.fluxo.status !== 'FINALIZADA');
   return db.$transaction(async tx => {
@@ -145,9 +155,48 @@ export async function readEscalaDiaria(db: PrismaClient, value: unknown, userId:
     const defaults = defaultAllocations(contexto.garagem, frota, source.bloqueados, programacao, state.itens);
     return { ...project(contexto, record?.revisao ?? 0, state.itens, state.cards ?? (legacy ? defaults.cards : cleanCards(contexto, frota, programacao)), frota, source,
       state.cards ? 'salvo' : 'padrao', legacy && !state.cards ? defaults.omitted : 0, state.confirmacoes, colorCache, programacao),
-      ...portaria, historicoTrocas: state.historicoTrocas, ciProvisoria, fluxo: flowView(state.fluxo, Boolean(record), live.ciFinalizada, await nextScaleStarted(tx, contexto)) };
+      ...portaria, historicoTrocas: state.historicoTrocas, ciProvisoria, ...(fechamentoAutomaticoAnterior ? { fechamentoAutomaticoAnterior } : {}), fluxo: flowView(state.fluxo, Boolean(record), live.ciFinalizada, await nextScaleStarted(tx, contexto)) };
   }, { isolationLevel: 'Serializable' });
 }
+export async function closeDailyScaleAutomatically(db: PrismaClient, userId: number, value: unknown,
+  clock = () => new Date(), loadFleet: FleetLoader = officialFleet) {
+  const contexto = parseDailyContext(value);
+  const where = selector(contexto);
+  const current = await db.escalaDiaria.findUnique({ where });
+  if (current && parseStoredDailyScale(current.conteudo, contexto).fluxo?.status === 'FINALIZADA') return false;
+  const frota = officialGarageFleet(await loadFleet(), contexto.garagem);
+  const changed = await db.$transaction(async tx => {
+    const user = await tx.user.findUnique({ where: { id: userId }, select: { role: true, garagem: true } });
+    if (!canWriteDailyScale(user, contexto.garagem)) throw new MvpError(403, 'Conta do fechamento sem permissão para esta Escala.');
+    await lockManualCI(tx, contexto.garagem, contexto.dataOperacao);
+    for (const day of [addDays(contexto.dataOperacao, -1), contexto.dataOperacao, addDays(contexto.dataOperacao, 1)])
+      await tx.$queryRaw`SELECT id FROM dbo.escala_diaria WITH (UPDLOCK,HOLDLOCK) WHERE garagem=${contexto.garagem} AND data_operacao=${day}`;
+    const old = await tx.escalaDiaria.findUnique({ where });
+    const state = parseStoredDailyScale(old?.conteudo, contexto);
+    if (state.fluxo?.status === 'FINALIZADA') return false;
+    const source = await ciBlocks(tx, contexto, frota);
+    assertScaleOperation(old ? 'finalizar' : 'iniciar', state.fluxo, Boolean(old), source.ciFinalizada, false);
+    const { ciFinalizada: _ciFinalizada, ...fonteCI } = source;
+    const programacao = state.programacao ?? (old ? fixedSchedule(contexto) : await dateProgramming(tx, 'ESCALA', contexto));
+    const instant = clock().toISOString();
+    const data = {
+      revisao: (old?.revisao ?? 0) + 1, responsavelId: old?.responsavelId ?? userId,
+      conteudo: JSON.stringify(savedSchema.parse({
+        version: 3, itens: state.itens, cards: state.cards ?? cleanCards(contexto, frota, programacao),
+        limpezas: 'limpezas' in state ? state.limpezas : undefined,
+        confirmacoes: state.confirmacoes, historicoTrocas: state.historicoTrocas, programacao,
+        fluxo: { status: 'FINALIZADA', iniciadaEm: state.fluxo?.iniciadaEm ?? instant,
+          finalizadaEm: instant, fechamentoAutomaticoEm: instant, fonteCI },
+      })),
+    };
+    if (old) await tx.escalaDiaria.update({ where: { id: old.id }, data });
+    else await tx.escalaDiaria.create({ data: { ...contexto, ...data } });
+    return true;
+  }, { isolationLevel: 'Serializable' });
+  if (changed) await notifyC4Updated(contexto.garagem, addDays(contexto.dataOperacao, -1));
+  return changed;
+}
+
 export async function saveEscalaDiaria(db: PrismaClient, userId: number | undefined, value: unknown, loadFleet: FleetLoader = officialFleet, loadColors: ColorLoader = loadColorCache, clock = () => new Date()) {
   const c = commandSchema.parse(value), contexto = parseDailyContext(c.contexto);
   const treating = 'operacao' in c && c.operacao === 'tratar-substituido';

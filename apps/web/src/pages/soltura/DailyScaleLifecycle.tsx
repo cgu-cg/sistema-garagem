@@ -14,6 +14,10 @@ export function DailyScaleLifecycle({ state, allowed, editableDate, pending, dir
       <p className="text-muted-foreground">Edição até as 10h do dia da operação (horário de Campo Grande).</p>
       <p className="text-muted-foreground">CI de {(flow.status === 'LEGADO' ? state.ciData : state.contexto.dataOperacao).split('-').reverse().join('/')}: {flow.ciFinalizada ? 'Finalizada' : 'aguardando finalização'}</p>
       {state.ciProvisoria && <p className="text-amber-700 dark:text-amber-400">Bloqueios provisórios da CI de {state.ciData.split('-').reverse().join('/')}. A CI da data ainda não foi iniciada.</p>}
+      {flow.fechamentoAutomaticoEm && <p className="text-amber-700 dark:text-amber-400">Esta Escala foi finalizada automaticamente.</p>}
+      {state.fechamentoAutomaticoAnterior && <p className="text-amber-700 dark:text-amber-400">
+        A Escala de {state.fechamentoAutomaticoAnterior.split('-').reverse().join('/')} foi finalizada automaticamente.
+      </p>}
       {dirty && <p className="text-amber-600">Salve os rascunhos antes de alterar o estado da escala.</p>}
       {flow.status === 'FINALIZADA' && editableDate && flow.proximaIniciada && <p className="text-muted-foreground">A próxima escala já foi iniciada; reabertura indisponível.</p>}
     </div>

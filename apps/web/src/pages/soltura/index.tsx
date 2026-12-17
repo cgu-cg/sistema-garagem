@@ -1348,8 +1348,10 @@ export function SolturaPage({ defaultTab }: SolturaPageProps) {
   const changeReleaseState = async (operation: 'iniciar' | 'finalizar' | 'reabrir') => {
     if (dispatchWritePending.current) { toast.error('Aguarde a gravação do despacho.'); return; }
     if (operation === 'finalizar' && Object.values(drafts).some(draft => draft.carro || draft.moto)) { toast.error('Confirme os rascunhos antes de finalizar.'); return; }
-    if (!window.confirm(operation === 'iniciar' ? 'Iniciar a Soltura desta data e período?' : operation === 'finalizar' ? 'Finalizar a Soltura? As alterações ficarão bloqueadas.' : 'Reabrir a Soltura para correções?')) return;
-    try { if (await releaseLifecycle.change(operation)) { await releaseProgramming.reload(); toast.success('Estado da Soltura atualizado.'); } }
+    const fechamento = operation === 'iniciar' ? releaseLifecycle.data?.fechamentoAutomatico : undefined;
+    if (fechamento && !window.confirm('Confirmar a abertura da Soltura com o fechamento automático indicado nesta tela?')) return;
+    if (!fechamento && !window.confirm(operation === 'iniciar' ? 'Iniciar a Soltura desta data e período?' : operation === 'finalizar' ? 'Finalizar a Soltura? As alterações ficarão bloqueadas.' : 'Reabrir a Soltura para correções?')) return;
+    try { if (await releaseLifecycle.change(operation, fechamento?.token)) { await releaseProgramming.reload(); toast.success('Estado da Soltura atualizado.'); } }
     catch (error) { toast.error(error instanceof Error ? error.message : 'Alteração não confirmada.'); }
   };
 
@@ -1363,7 +1365,7 @@ export function SolturaPage({ defaultTab }: SolturaPageProps) {
           ready={Boolean(releaseProgramming.data && (independentRelease || (releaseProgramming.data.escalaFinalizada && releaseState?.fluxo?.ciFinalizada)))}
           remaining={activeSchedules.filter(row => !row.suspensa && !['LIBERADO', 'SUBSTITUIDO'].includes(row.status)).length}
           dirty={Object.values(drafts).some(draft => Boolean(draft.carro || draft.moto))}
-          onChange={operation => void changeReleaseState(operation)} onReload={() => void releaseLifecycle.reload()} />);
+          onSelectDayType={setEscalaTipo} onChange={operation => void changeReleaseState(operation)} onReload={() => void releaseLifecycle.reload()} />);
   const renderCardReservaTerminal = (isPrint: boolean = false) => (
     <div className={cn(
       "rounded-2xl border border-border/80 bg-card text-card-foreground p-4 sm:p-5 shadow-xs space-y-3",

@@ -552,6 +552,9 @@ export function CiManutencaoView({
   const previousCIFinalized = lifecycleContext?.folhas?.some(f => f.dataFolha === ciContextDay(selectedCIDate) && f.status === 'FINALIZADA');
   const nextCIStarted = lifecycleContext?.folhas?.some(f => f.dataFolha === ciNextDay(selectedCIDate));
   const selectedFolha = c4Folha(selectedCIDate, activeGaragemScope === 'VCM' ? 'VCM' : 'VCG');
+  const previousCIDate = ciContextDay(selectedCIDate);
+  const previousAutomaticCI = lifecycleContext?.folhas?.find(folha => folha.dataFolha === previousCIDate)
+    ?.referenciaOrigem?.split('|')[0] === 'FINALIZACAO_AUTOMATICA_2350' ? previousCIDate : null;
   const canRegularize = isAdmin && selectedCIDate <= getTodayString() && !nextCIStarted &&
     (!selectedFolha || (selectedFolha.status === 'EM_PREPARACAO' && !selectedFolha.regularizacaoIniciadaEm));
 
@@ -1716,6 +1719,13 @@ export function CiManutencaoView({
       {/* ========================================================= */}
       {writeState.pending && <p role="status">Salvando. Aguarde antes de outra operacao.</p>}
       {writeState.refreshRequired && <p role="alert">Atualize os dados oficiais antes de continuar.</p>}
+      {selectedFolha?.referenciaOrigem?.split('|')[0] === 'FINALIZACAO_AUTOMATICA_2350' && (
+        <p role="status" className="text-sm text-amber-700 dark:text-amber-400">Esta CI foi finalizada automaticamente.</p>
+      )}
+      {previousAutomaticCI && <Button type="button" variant="outline" size="sm" disabled={writeState.pending || activeGaragemScope === 'TODAS'}
+        onClick={() => setDataOperacao(previousAutomaticCI)}>
+        Consultar CI anterior finalizada automaticamente
+      </Button>}
       {selectedFolha && c4Enabled(activeGaragemScope === 'VCM' ? 'VCM' : 'VCG') && <CIRegularizationNotice folha={selectedFolha} />}
       {c4Enabled(activeGaragemScope === 'VCM' ? 'VCM' : 'VCG') && <p role="status" className="text-sm">Folha: {c4Folha(normalizeIsoDate(dataOperacao), activeGaragemScope === 'VCM' ? 'VCM' : 'VCG')?.status === 'FINALIZADA' ? 'Finalizada' : c4Folha(normalizeIsoDate(dataOperacao), activeGaragemScope === 'VCM' ? 'VCM' : 'VCG')?.status === 'EM_PREPARACAO' ? 'Em preparação' : 'Não preparada'}</p>}
       {/* PRANCHETA DIGITAL (LAYOUT PRINT 01 & PRINT 02) */}

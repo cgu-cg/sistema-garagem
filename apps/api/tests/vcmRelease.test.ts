@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { currentScaleTemplate, currentReleaseTemplate } from '../src/data/scheduleTemplates';
 import { currentReleaseTemplate as clientTemplate } from '../../web/src/data/scheduleTemplates';
 import { readReleaseProgramming } from '../src/services/releaseProgramming';
-import { changeReleaseLifecycle, readReleaseReport } from '../src/services/releaseLifecycle';
+import { changeReleaseLifecycle, readReleaseLifecycle, readReleaseReport } from '../src/services/releaseLifecycle';
 import { writeSafeRelease } from '../src/services/solturaAvailability';
 import { clearReleaseLine } from '../src/services/releaseLineClear';
 import { treatReleaseCar } from '../src/services/releaseTreatment';
@@ -14,6 +14,8 @@ import { api } from '../../web/src/lib/api';
 import * as frontend from '../../web/src/lib/releaseSupport';
 import * as backend from '../src/services/releaseSupport';
 import { canOfferRelease } from '../../web/src/lib/operationalAccess';
+import { nightScaleDayType, overnightTarget } from '../src/services/overnightClosure';
+import { AUTOMATIC_CI_CLOSURE } from '../src/services/ciLifecycle';
 
 const context = { garagem: 'VCM', escalaTipo: 'SEG_SEX', turno: 'MATUTINO', dataOperacao: '2026-11-05' } as const;
 const now = () => new Date('2026-11-05T08:30:00Z');
@@ -29,6 +31,8 @@ function fixture() {
       assert.equal(where.garagem_dataFolha.garagem, 'VCM');
       assert.equal(where.garagem_dataFolha.dataFolha.toISOString().slice(0,10), context.dataOperacao);
       return { id: 1, garagem: 'VCM', dataFolha: new Date(context.dataOperacao), status: state.ciStatus, origem: state.ciOrigin,
+        referenciaOrigem: state.automaticCI ? AUTOMATIC_CI_CLOSURE : null,
+        finalizadaEm: state.automaticCI ? now() : null, folhaOrigem: { dataFolha: new Date('2026-11-04') },
         itens: state.ciBlocks.map((prefixo: string) => ({ prefixo, categoria: 'BLOQUEADO', statusItem: 'BLOQUEADO' })) };
     } },
     escalaDiaria: {
@@ -37,7 +41,8 @@ function fixture() {
         assert.deepEqual(where.garagem_escalaTipo_turno_dataOperacao, context);
         return { conteudo: JSON.stringify({ version: 3, itens: state.substitutions, cards: [], programacao: scaleRows,
           confirmacoes: [], fluxo: { status: state.scaleStatus, iniciadaEm: now().toISOString(), finalizadaEm: now().toISOString(),
-            fonteCI: { ciData: context.dataOperacao, bloqueados: [], ciAvisos: [] } } }) };
+            fonteCI: { ciData: context.dataOperacao, bloqueados: [], ciAvisos: [] },
+            fechamentoAutomaticoEm: state.automaticScale ? now().toISOString() : undefined } }) };
       },
     },
     folhaSoltura: {
@@ -54,11 +59,37 @@ function fixture() {
     $transaction: async (fn: any) => { const before = structuredClone(state); try { return await fn(db); } catch (error) { Object.assign(state, before); throw error; } },
   };
   const programming = () => readReleaseProgramming(db, context, 1, loadFleet, async () => null);
-  const lifecycle = (operacao: string) => changeReleaseLifecycle(db, 1, { contexto: context, revisao: state.sheet?.revisao ?? 0, operacao }, now, programming);
+  const lifecycle = (operacao: string, confirmarFechamentoAutomatico?: string) => changeReleaseLifecycle(db, 1, { contexto: context, revisao: state.sheet?.revisao ?? 0, operacao, confirmarFechamentoAutomatico }, now, programming);
   const write = (carroRealizado = '', driverCode = '123', extra = {}) => writeSafeRelease(db, 1, { ...context, scheduleId: rows[0].id,
     linha: rows[0].linha, tabela: rows[0].tabela, carroRealizado, driverCode, ...extra }, false, now, () => [], loadFleet);
   return { state, db, programming, lifecycle, write };
 }
+
+test('23:50 prepara a próxima data e cadastro Domingo/Feriado prevalece sobre o calendário', () => {
+  assert.equal(overnightTarget(new Date('2026-12-18T03:49:59Z')), null);
+  assert.equal(overnightTarget(new Date('2026-12-18T03:50:00Z')), '2026-12-18');
+  assert.equal(nightScaleDayType('2026-12-14', ['SEG_SEX', 'DOM_FER']), 'DOM_FER');
+  assert.equal(nightScaleDayType('2026-12-14', []), 'SEG_SEX');
+  assert.equal(nightScaleDayType('2026-12-19', []), 'SABADO');
+});
+
+test('abertura confirma somente as folhas automáticas e grava o aceite junto ao evento', async () => {
+  const f = fixture();
+  f.state.automaticCI = true;
+  const first = await readReleaseLifecycle(f.db, context, 1);
+  assert.equal(first.fechamentoAutomatico?.ci?.dataOrigem, '2026-11-04');
+  assert.equal(first.fechamentoAutomatico?.escala, undefined);
+  await assert.rejects(f.lifecycle('iniciar'), /confirme o fechamento automático/);
+
+  f.state.automaticScale = true;
+  await assert.rejects(f.lifecycle('iniciar', first.fechamentoAutomatico?.token), /confirme o fechamento automático/);
+  const updated = await readReleaseLifecycle(f.db, context, 1);
+  assert.ok(updated.fechamentoAutomatico?.escala);
+  await f.lifecycle('iniciar', updated.fechamentoAutomatico?.token);
+  const saved = JSON.parse(f.state.sheet.conteudo);
+  assert.equal(saved.fechamentoConfirmado.token, updated.fechamentoAutomatico?.token);
+  assert.equal(saved.eventos[0].usuarioId, 1);
+});
 
 test('VCM matutina tem 204 viagens da Escala, carros em branco no molde e horarios preservados', async () => {
   assert.equal(rows.length, 204); assert.ok(rows.every(row => row.carroProgramado === ''));

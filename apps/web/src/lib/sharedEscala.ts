@@ -29,8 +29,9 @@ export interface DailyEscala { usosBloqueadosCI?: CiUse[]; programacao?: Traffic
   ciPortaria?: { prefixo: string; bloqueadoPortaria: boolean; usadoPortaria: boolean }[];
   historicoTrocas?: ScaleExchange[];
   ciProvisoria?: boolean;
+  fechamentoAutomaticoAnterior?: string;
   fluxo?: { status: 'NAO_INICIADA' | 'EM_PREPARACAO' | 'FINALIZADA' | 'LEGADO'; ciFinalizada: boolean;
-    proximaIniciada: boolean; iniciadaEm: string | null; finalizadaEm: string | null };
+    proximaIniciada: boolean; iniciadaEm: string | null; finalizadaEm: string | null; fechamentoAutomaticoEm?: string };
   coresFrota?: Record<string, string>;
   foraMolde?: { id: string; linha: string; tabela: string; saidaGaragem: string; carroSubstituido: string }[];
   reservaPorCor?: { updatedAt: string | null; grupos: { id: string; titulo: string; prefixos: string[] }[] };
@@ -54,8 +55,9 @@ const dailyResponseSchema = z.object({
     motivo: z.string().trim().max(1000), usuarioId: z.number().int().positive(), registradoEm: z.string().datetime() }).strict()
     .refine(value => value.destino === 'PENDENTE' ? value.motivo === '' && !value.tratadoPor && !value.tratadoEm : value.destino === 'RESERVA' || Boolean(value.motivo))).optional(),
   ciProvisoria: z.boolean().optional(),
+  fechamentoAutomaticoAnterior: z.string().optional(),
   fluxo: z.object({ status: z.enum(['NAO_INICIADA', 'EM_PREPARACAO', 'FINALIZADA', 'LEGADO']), ciFinalizada: z.boolean(),
-    proximaIniciada: z.boolean(), iniciadaEm: z.string().datetime().nullable(), finalizadaEm: z.string().datetime().nullable() }).strict().optional(),
+    proximaIniciada: z.boolean(), iniciadaEm: z.string().datetime().nullable(), finalizadaEm: z.string().datetime().nullable(), fechamentoAutomaticoEm: z.string().datetime().optional() }).strict().optional(),
   coresFrota: z.record(prefixSchema, z.enum(['OUTRO', 'AZUL', 'PRATA', 'VERMELHO', 'VERMELHO/AZUL', 'EXECUTIVO', 'NAO IDENTIFICADO'])).optional(),
   contexto: z.object({ garagem: z.enum(['VCG', 'VCM']), escalaTipo: z.enum(['SEG_SEX', 'SABADO', 'DOM_FER']),
     turno: z.enum(['MATUTINO', 'VESPERTINO', 'PADRAO']), dataOperacao: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).strict(),

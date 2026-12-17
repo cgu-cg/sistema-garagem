@@ -6,6 +6,7 @@ import { ReadInterrupted } from './readCoordination';
 
 export type C4Garage = 'VCG' | 'VCM';
 export interface CIRegularizationAudit {
+  referenciaOrigem?: string | null;
   regularizacaoIniciadaEm?: string | null;
   regularizacaoIniciadaPorId?: number | null;
   regularizacaoIniciadaPor?: { id: number; name: string } | null;

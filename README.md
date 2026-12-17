@@ -115,6 +115,12 @@ docker compose up --build
 O Compose publica a API na porta `3001` e o frontend/Nginx na porta `5173`.
 O Nginx encaminha requisições `/api` para a API.
 
+O fechamento noturno às 23:50 é habilitado por `FECHAMENTO_NOTURNO_USUARIO_ID`
+com o ID de uma conta de serviço autorizada a fechar CI e Escala. A rotina
+usa as garagens de `CI_NOVO_FLUXO_GARAGENS`. Configure e valide em homologação
+antes de habilitar em produção. A Soltura solicita confirmação de abertura
+quando suas folhas de origem foram fechadas automaticamente.
+
 Cada build de produção do frontend publica um identificador em `/app-version`.
 Abas abertas consultam esse endpoint ao voltar ao foco e a cada minuto,
 com a aba visível. Login, início e listagem de Tráfego permitem recarga

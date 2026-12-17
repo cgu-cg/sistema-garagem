@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { startCycle, finalizeCycle, readContext, saveC4 } from '../src/services/c4Flow';
-import { changeCILifecycle } from '../src/services/ciLifecycle';
+import { AUTOMATIC_CI_CLOSURE, changeCILifecycle, closeCISequence } from '../src/services/ciLifecycle';
 import { addDays } from '../src/services/c4Temporal';
 import { subscribeC4Updates, type C4Updated } from '../src/services/c4Events';
 import { operationalContext, dateValue, eventInstant, enabledGarages, nextEvent, civil, mutationMode } from '../src/services/c4Temporal';
@@ -51,6 +51,7 @@ function fixture(source = true, empty = false, historical: boolean | '2026-10-08
   const match = (r: any, where: any = {}): boolean => Object.entries(where).every(([k, v]: [string, any]) => {
     if (k === 'garagem_dataFolha' || k === 'garagem_dataOperacional') return match(r, v);
     if (v instanceof Date) return r[k] instanceof Date && r[k].getTime() === v.getTime();
+    if (v?.lte instanceof Date) return r[k] instanceof Date && r[k].getTime() <= v.lte.getTime();
     return r[k] === v;
   });
   let operationalUser: any = null;
@@ -59,6 +60,8 @@ function fixture(source = true, empty = false, historical: boolean | '2026-10-08
   for (const name of Object.keys(tables)) {
     const include = (row: any, options: any) => row && { ...row, ...(options.include?.itens ? { itens: tables.itemFolhaCI.filter(i => i.folhaId === row.id).map(i => ({ ...i })) } : {}) };
     tx[name] = {
+      findFirst: async (o: any) => include(tables[name].filter(r => match(r, o.where))
+        .sort((a, b) => b.dataFolha.getTime() - a.dataFolha.getTime())[0], o) || null,
       findUnique: async (o: any) => include(tables[name].find(r => match(r, o.where)), o) || null,
       findMany: async (o: any = {}) => tables[name].filter(r => match(r, o.where)).map(r => include(r, o)),
       create: async ({ data }: any) => { mutations++; const row = { id: ++serial, createdAt: new Date(serial), updatedAt: new Date(serial), ...data }; tables[name].push(row); return { ...row }; },
@@ -76,6 +79,42 @@ function fixture(source = true, empty = false, historical: boolean | '2026-10-08
   return { db, portaria: (events: any[]) => { tx.ciPortariaEvento = { findMany: async () => events }; }, tables: () => structuredClone(tables), writes: () => mutations, queries, identity: (value: any) => { operationalUser = value; }, role: (value: boolean) => { admin = value; } };
 }
 async function ready() { const f = fixture(); await startCycle(f.db, 'VCG', clock()); return f; }
+test('fecha CI preparada e copia datas ausentes em sequência, com origem auditável', async () => {
+  const f = fixture();
+  const now = clock('2026-10-09T03:50:00Z');
+  const state = await readContext(f.db, 'VCG', day, clock(), 1);
+  await changeCILifecycle(f.db, 1, { garagem: 'VCG', data: target, operacao: 'iniciar',
+    baseC4: state.baseC4 }, clock(), ['VCG']);
+  const prepared = f.tables().folhaCI.find(row => row.id !== 10)!;
+  const edited = f.tables().itemFolhaCI.find(row => row.folhaId === prepared.id && row.categoria === 'BLOQUEADO')!;
+  await f.db.itemFolhaCI.update({ where: { id: edited.id }, data: { motivo: 'Conferido pela manutenção' } });
+
+  assert.deepEqual(await closeCISequence(f.db, 'VCG', '2026-10-10', now), [
+    '2026-10-08', '2026-10-09', '2026-10-10',
+  ]);
+  const saved = f.tables();
+  let previous = 10;
+  for (const folha of saved.folhaCI.slice(1)) {
+    assert.equal(folha.status, 'FINALIZADA');
+    assert.equal(folha.folhaOrigemId, previous);
+    assert.equal(folha.referenciaOrigem, AUTOMATIC_CI_CLOSURE);
+    assert.equal(folha.finalizadaPorId, null);
+    assert.equal(saved.itemFolhaCI.find(row => row.folhaId === folha.id && row.categoria === 'BLOQUEADO')?.motivo,
+      'Conferido pela manutenção');
+    previous = folha.id;
+  }
+  assert.equal(saved.folhaCI[1].id, prepared.id);
+  assert.equal(saved.folhaCI[1].responsavelRegistroId, 1);
+  assert.deepEqual(await closeCISequence(f.db, 'VCG', '2026-10-10', now), []);
+  assert.deepEqual(f.tables(), saved);
+});
+
+test('fechamento automático da CI exige uma referência finalizada na própria garagem', async () => {
+  const f = fixture();
+  await assert.rejects(closeCISequence(f.db, 'VCM', target), /Nenhuma CI finalizada/);
+  assert.equal(f.writes(), 0);
+});
+
 test('primeira fotografia VCM 05/11 com 1341 permite iniciar e finalizar CI 06/11 sem origem ficticia', async () => {
   const f = fixture(false), now = () => new Date('2026-11-05T16:00:00Z');
   const source = await f.db.folhaCI.create({ data: { garagem: 'VCM', dataFolha: dateValue('2026-11-05'),

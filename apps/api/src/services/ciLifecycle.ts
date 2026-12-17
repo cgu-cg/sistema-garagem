@@ -1,13 +1,83 @@
-import type { PrismaClient } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { canWriteC4 } from './c4Authorization';
-import { addDays, assertC4Context, civil, dateValue, enabledGarages, operationalContext } from './c4Temporal';
+import { addDays, assertC4Context, civil, dateString, dateValue, enabledGarages, operationalContext, type Garage } from './c4Temporal';
 import { bundle, lockManualCI, MANUAL_MAINTENANCE_PENDING } from './c4Flow';
 import { MvpError } from './mvpTemporal';
 import { notifyC4Updated } from './c4Events';
 
 const command = z.object({ garagem: z.enum(['VCG', 'VCM']), data: z.string(),
   operacao: z.enum(['iniciar', 'finalizar', 'reabrir', 'regularizar']), baseC4: z.string().min(1) }).strict();
+
+type CISource = Prisma.FolhaCIGetPayload<{ include: { itens: true } }>;
+
+async function createCIFromPrevious(tx: Prisma.TransactionClient, garagem: Garage, target: string,
+  source: CISource, existingCycle: { id: number } | null, instant: Date, userId?: number,
+  audit: Pick<Prisma.FolhaCIUncheckedCreateInput, 'regularizacaoIniciadaEm' | 'regularizacaoIniciadaPorId'> = {}) {
+  const cycle = existingCycle ?? await tx.cicloOperacional.create({ data: {
+    garagem, dataOperacional: dateValue(addDays(target, -1)), origem: 'NORMAL',
+    inicializacaoPrevistaEm: instant, inicializadoEm: instant, referenciaOrigem: MANUAL_MAINTENANCE_PENDING,
+  } });
+  const folha = await tx.folhaCI.create({ data: {
+    garagem, dataFolha: dateValue(target), status: 'EM_PREPARACAO', origem: 'NORMAL',
+    cicloPreparacaoId: cycle.id, folhaOrigemId: source.id,
+    tituloColunaAdicional: source.tituloColunaAdicional, inicializacaoPrevistaEm: instant,
+    // Campo legado obrigatório pelo CHECK.
+    inicializadaEm: instant, finalizacaoPrevistaEm: instant, responsavelRegistroId: userId, ...audit,
+  } });
+  for (const item of source.itens) {
+    const { id: _id, folhaId: _folha, createdAt: _created, updatedAt: _updated, ...copy } = item;
+    await tx.itemFolhaCI.create({ data: { ...copy, folhaId: folha.id, responsavelRegistroId: userId ?? null } });
+  }
+  return folha;
+}
+
+export const AUTOMATIC_CI_CLOSURE = 'FINALIZACAO_AUTOMATICA_2350';
+
+export async function closeCISequence(db: PrismaClient, garagem: Garage, target: string, clock = () => new Date()) {
+  const where = (date: string) => ({ garagem_dataFolha: { garagem, dataFolha: dateValue(date) } });
+  const reference = await db.folhaCI.findFirst({
+    where: { garagem, dataFolha: { lte: dateValue(target) }, status: 'FINALIZADA' },
+    orderBy: { dataFolha: 'desc' }, select: { dataFolha: true },
+  });
+  if (!reference) throw new MvpError(409, 'Nenhuma CI finalizada pode servir como origem. Regularize a CI inicial.');
+  const closed: string[] = [];
+  for (let date = addDays(dateString(reference.dataFolha), 1); date <= target; date = addDays(date, 1)) {
+    const changed = await db.$transaction(async tx => {
+      await lockManualCI(tx, garagem, date);
+      const current = await tx.folhaCI.findUnique({ where: where(date) });
+      if (current?.status === 'FINALIZADA') return false;
+      const precedingDate = addDays(date, -1);
+      const source = await tx.folhaCI.findUnique({
+        where: where(precedingDate), include: { itens: { orderBy: { id: 'asc' } } },
+      });
+      if (source?.status !== 'FINALIZADA') throw new MvpError(409, 'Finalize a CI anterior antes de continuar a sequência.');
+      if (current && current.status !== 'EM_PREPARACAO') throw new MvpError(409, 'Estado da CI indisponível para fechamento automático.');
+
+      const cycle = await tx.cicloOperacional.findUnique({
+        where: { garagem_dataOperacional: { garagem, dataOperacional: dateValue(precedingDate) } },
+      });
+      if (current && (!cycle || current.cicloPreparacaoId !== cycle.id))
+        throw new MvpError(409, 'Ciclo incompatível com a CI a finalizar.');
+
+      const instant = clock();
+      const folha = current ?? await createCIFromPrevious(tx, garagem, date, source, cycle, instant);
+      const referenciaOrigem = folha.referenciaOrigem
+        ? AUTOMATIC_CI_CLOSURE + '|' + folha.referenciaOrigem
+        : AUTOMATIC_CI_CLOSURE;
+      if (referenciaOrigem.length > 255) throw new MvpError(409, 'Referência da CI sem espaço para registrar o fechamento automático.');
+      await tx.folhaCI.update({ where: { id: folha.id }, data: {
+        status: 'FINALIZADA', finalizadaEm: instant, finalizadaPorId: null, referenciaOrigem,
+      } });
+      return true;
+    }, { isolationLevel: 'Serializable' });
+    if (changed) {
+      closed.push(date);
+      await notifyC4Updated(garagem, addDays(date, -1));
+    }
+  }
+  return closed;
+}
 
 // Mesmos locks ordenados dos escritores: iniciar N e reabrir N-1 nao podem vencer juntos.
 export async function changeCILifecycle(db: PrismaClient, userId: number | undefined, value: unknown,
@@ -47,20 +117,7 @@ export async function changeCILifecycle(db: PrismaClient, userId: number | undef
       if (b.folha) {
         await tx.folhaCI.update({ where: { id: b.folha.id }, data: { ...audit, responsavelRegistroId: userId } });
       } else {
-        const cycle = b.cycle ?? await tx.cicloOperacional.create({ data: {
-          garagem: c.garagem, dataOperacional: dateValue(day), origem: 'NORMAL',
-          inicializacaoPrevistaEm: instant, inicializadoEm: instant, referenciaOrigem: MANUAL_MAINTENANCE_PENDING,
-        } });
-        const folha = await tx.folhaCI.create({ data: { garagem: c.garagem, dataFolha: dateValue(c.data),
-          status: 'EM_PREPARACAO', origem: 'NORMAL', cicloPreparacaoId: cycle.id, folhaOrigemId: source.id,
-          tituloColunaAdicional: source.tituloColunaAdicional, inicializacaoPrevistaEm: instant,
-          // Campo legado obrigatorio pelo CHECK; nao representa mais prazo automatico.
-          inicializadaEm: instant, finalizacaoPrevistaEm: instant, responsavelRegistroId: userId, ...audit,
-        } });
-        for (const item of source.itens) {
-          const { id: _id, folhaId: _folha, createdAt: _created, updatedAt: _updated, ...copy } = item;
-          await tx.itemFolhaCI.create({ data: { ...copy, folhaId: folha.id, responsavelRegistroId: userId } });
-        }
+        await createCIFromPrevious(tx, c.garagem, c.data, source, b.cycle, instant, userId, audit);
       }
     } else {
       if (!b.folha || !b.cycle || b.folha.cicloPreparacaoId !== b.cycle.id) throw new MvpError(409, 'CI ainda nao iniciada.');

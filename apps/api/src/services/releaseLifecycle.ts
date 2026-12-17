@@ -10,7 +10,9 @@ import { canDispatch } from './operationalAccess';
 import { assertC4Read } from './c4Authorization';
 import { MvpError, operationalContext } from './mvpTemporal';
 import { lockManualCI } from './c4Flow';
-import { enabledGarages, eventInstant, addDays, dateValue } from './c4Temporal';
+import { enabledGarages, eventInstant, addDays, dateString, dateValue } from './c4Temporal';
+import { createHash } from 'node:crypto';
+import { AUTOMATIC_CI_CLOSURE } from './ciLifecycle';
 import { isIndependentRelease } from './independentRelease';
 import { readReleaseProgramming, finalizedReleaseRows, releaseScaleContext, updatedReleaseSheetRows } from './releaseProgramming';
 import { notifyC4Updated } from './c4Events';
@@ -23,11 +25,18 @@ export type ReleaseContext = ReturnType<typeof parseDailyContext>;
 const rowSchema = z.object({ suspensa: z.boolean().optional(), id: z.string(), linha: z.string(), tabela: z.string(), carroProgramado: z.string(),
   saidaGaragem: z.string(), inicioLinha: z.string().optional(), inicioBairro: z.string().optional(), chegadaGaragem: z.string().optional(),
   ordem: z.number().optional(), tipo: z.string().optional(), observacoes: z.string().optional() }).passthrough();
+const automaticClosureSchema = z.object({
+  token: z.string().length(64),
+  ci: z.object({ finalizadaEm: z.string().datetime(), dataOrigem: z.string().nullable() }).optional(),
+  escala: z.object({ finalizadaEm: z.string().datetime() }).optional(),
+}).strict();
+
 export const releaseSheetSchema = z.object({ version: z.literal(1), itens: z.array(rowSchema).min(1),
   limpezas: z.array(lineClearAuditSchema).optional(),
   usosBloqueadosCI: z.array(ciUseSchema).max(2000).optional(),
   escalaVinculadaIds: z.array(z.string().min(1)).max(2000).optional(),
   eventos: z.array(z.object({ operacao: z.enum(['iniciar', 'finalizar', 'reabrir']), usuarioId: z.number().int().positive(), registradoEm: z.string().datetime() })),
+  fechamentoConfirmado: automaticClosureSchema.optional(),
   relatorio: z.unknown().optional() }).strict();
 export type ReleaseSheet = z.infer<typeof releaseSheetSchema>;
 export function parseReleaseSheet(conteudo: string): ReleaseSheet {
@@ -74,10 +83,47 @@ export function releaseLifecycleView(record: { status: string; revisao: number; 
   return { status: record?.status ?? 'NAO_INICIADA', revisao: record?.revisao ?? 0,
     eventos: sheet?.eventos ?? [], usosBloqueadosCI: sheet?.usosBloqueadosCI ?? [], itens: sheet?.itens ?? null };
 }
+async function automaticClosure(db: Pick<Prisma.TransactionClient, 'folhaCI' | 'escalaDiaria'>, context: ReleaseContext) {
+  if (isIndependentRelease(context) || !supportsReleaseContext(context)) return undefined;
+  const scaleContext = releaseScaleContext(context);
+  const folha = await db.folhaCI.findUnique({
+    where: { garagem_dataFolha: { garagem: context.garagem, dataFolha: dateValue(context.dataOperacao) } },
+    include: { folhaOrigem: { select: { dataFolha: true } } },
+  });
+  const escala = await db.escalaDiaria.findUnique({ where: { garagem_escalaTipo_turno_dataOperacao: scaleContext } });
+  const flow = escala ? parseStoredDailyScale(escala.conteudo, scaleContext).fluxo : null;
+  const ci = folha?.status === 'FINALIZADA' && folha.finalizadaEm
+    && folha.referenciaOrigem?.split('|')[0] === AUTOMATIC_CI_CLOSURE
+    ? { finalizadaEm: folha.finalizadaEm.toISOString(), dataOrigem: folha.folhaOrigem ? dateString(folha.folhaOrigem.dataFolha) : null }
+    : undefined;
+  const scale = flow?.status === 'FINALIZADA' && flow.fechamentoAutomaticoEm
+    && flow.fechamentoAutomaticoEm === flow.finalizadaEm ? { finalizadaEm: flow.fechamentoAutomaticoEm } : undefined;
+  if (!ci && !scale) return undefined;
+  const token = createHash('sha256').update(JSON.stringify([context, folha?.id, folha?.updatedAt, escala?.id, escala?.revisao, ci, scale])).digest('hex');
+  return { token, ci, escala: scale };
+}
+
 export async function readReleaseLifecycle(db: PrismaClient, value: unknown, userId: number | undefined) {
   const context = parseDailyContext(value); await assertC4Read(db, userId, context.garagem);
   const record = await db.folhaSoltura.findUnique({ where: releaseSheetWhere(context) });
-  return { contexto: context, ...releaseLifecycleView(record) };
+  const fechamentoAutomatico = record ? undefined : await automaticClosure(db, context);
+  const alternativa = !record && context.garagem === 'VCG' && !isIndependentRelease(context)
+    ? await db.escalaDiaria.findFirst({ where: {
+      garagem: context.garagem, dataOperacao: context.dataOperacao, escalaTipo: { not: context.escalaTipo },
+      conteudo: { contains: '"fechamentoAutomaticoEm"' },
+    }, orderBy: { updatedAt: 'desc' } }) : null;
+  let tipoAuto: ReleaseContext['escalaTipo'] | undefined;
+  if (alternativa) {
+    const alternateContext = parseDailyContext({
+      garagem: alternativa.garagem, dataOperacao: alternativa.dataOperacao,
+      escalaTipo: alternativa.escalaTipo, turno: alternativa.turno,
+    });
+    const flow = parseStoredDailyScale(alternativa.conteudo, alternateContext).fluxo;
+    if (flow?.status === 'FINALIZADA' && flow.fechamentoAutomaticoEm && flow.fechamentoAutomaticoEm === flow.finalizadaEm)
+      tipoAuto = alternateContext.escalaTipo;
+  }
+  return { contexto: context, ...releaseLifecycleView(record), ...(fechamentoAutomatico ? { fechamentoAutomatico } : {}),
+    ...(tipoAuto ? { tipoEscalaAutomatica: tipoAuto } : {}) };
 }
 export async function collectReleaseReport(db: PrismaClient, context: ReleaseContext, userId: number | undefined,
   rows: ReleaseSheet['itens'], records: Soltura[], now: Date) {
@@ -92,7 +138,7 @@ export async function collectReleaseReport(db: PrismaClient, context: ReleaseCon
     reservasTerminais: terminals.map(t => ({ terminal: t.terminal, carro: t.carro })) };
 }
 export async function changeReleaseLifecycle(db: PrismaClient, userId: number | undefined, value: unknown, clock = () => new Date(), prepare = readReleaseProgramming) {
-  const command = z.object({ contexto: z.unknown(), revisao: z.number().int().nonnegative(), operacao: z.enum(['iniciar', 'finalizar', 'reabrir']) }).strict().parse(value);
+  const command = z.object({ contexto: z.unknown(), revisao: z.number().int().nonnegative(), confirmarFechamentoAutomatico: z.string().length(64).optional(), operacao: z.enum(['iniciar', 'finalizar', 'reabrir']) }).strict().parse(value);
   const context = parseDailyContext(command.contexto);
   const preflight = command.operacao === 'finalizar' && context.dataOperacao < operationalContext(clock()).today && userId ? await db.user.findUnique({ where: { id: userId } }) : null;
   const assertDate = (role?: string) => { const today = operationalContext(clock()).today;
@@ -122,8 +168,11 @@ export async function changeReleaseLifecycle(db: PrismaClient, userId: number | 
       ? await tx.folhaCI.findUnique({ where: { garagem_dataFolha: { garagem: context.garagem, dataFolha: dateValue(context.dataOperacao) } } }) : null;
     if (command.operacao === 'iniciar' && (!currentRows || (!isIndependentRelease(context)
       && ((!isVcmMorningRelease(context) && !enabledGarages().includes(context.garagem)) || sourceCI?.status !== 'FINALIZADA' || !preparation?.escala.fluxo.ciFinalizada)))) throw new MvpError(409, 'Finalize a CI e a Escala desta data antes de iniciar a Soltura.');
+    const fechamento = command.operacao === 'iniciar' && sourceCI ? await automaticClosure(tx, context) : undefined;
+    if (fechamento?.token !== command.confirmarFechamentoAutomatico)
+      throw new MvpError(409, 'Confira e confirme o fechamento automático antes de iniciar a Soltura.');
     const records = await tx.soltura.findMany({ where: context });
-    const sheet: ReleaseSheet = old ? parseReleaseSheet(old.conteudo) : { version: 1, itens: currentRows!, eventos: [] };
+    const sheet: ReleaseSheet = old ? parseReleaseSheet(old.conteudo) : { version: 1, itens: currentRows!, eventos: [], ...(fechamento ? { fechamentoConfirmado: fechamento } : {}) };
     if (!old && !isIndependentRelease(context)) {
       const template = await resolveDateProgramming(tx, 'SOLTURA', context);
       sheet.escalaVinculadaIds = scaleLinkedReleaseIds(template.itens, template.excecao, template.recorrente, template.origemCarros === 'ESCALA');

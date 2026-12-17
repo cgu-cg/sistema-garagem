@@ -7,7 +7,7 @@ import { trafficCommandSchema as clientSchema } from '../../web/src/lib/trafficS
 import { currentScaleTemplate } from '../src/data/scheduleTemplates';
 import { defaultScheduleSelection } from '../../web/src/lib/scheduleSelection';
 import { programReleaseRows, finalizedReleaseRows, readReleaseProgramming } from '../src/services/releaseProgramming';
-import { saveEscalaDiaria, readEscalaDiaria } from '../src/services/escalaDiaria';
+import { closeDailyScaleAutomatically, saveEscalaDiaria, readEscalaDiaria } from '../src/services/escalaDiaria';
 import { fixedScheduleToken, fixedScheduleRows } from '../../web/src/lib/dailySchedule';
 import { validateDailyEscala } from '../../web/src/lib/sharedEscala';
 import { operationPageAccess } from '../src/services/operationalAccess';
@@ -87,6 +87,19 @@ test('edita periodo de Soltura iniciado sem trocar a grade anterior', async () =
 });
 
 const fleet = async () => ({ source: 'real', data: [{ idCarro: 4000, prefixo: '4000', garagem: 2, garagemNome: 'VCG' }] });
+
+test('fechamento noturno cria a Escala com a programação específica e é idempotente', async () => {
+  const f = fixture();
+  await saveTraffic(f.db, 1, command, now);
+  assert.equal(await closeDailyScaleAutomatically(f.db, 1, context, now, fleet), true);
+  const saved = structuredClone(f.data.daily);
+  const payload = JSON.parse(saved.conteudo);
+  assert.equal(payload.fluxo.status, 'FINALIZADA');
+  assert.equal(payload.fluxo.fechamentoAutomaticoEm, now().toISOString());
+  assert.deepEqual(payload.programacao.map((item: { id: string }) => item.id), [row.id]);
+  assert.equal(await closeDailyScaleAutomatically(f.db, 1, context, now, fleet), false);
+  assert.deepEqual(f.data.daily, saved);
+});
 
 test('permissão de Tráfego exige ADMIN ou Soltura com garagem, inclusive nos aliases', async () => {
   for (const role of ['ADMIN', 'soltura', 'COLABORADOR', 'manutencao']) {

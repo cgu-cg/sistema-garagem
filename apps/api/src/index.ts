@@ -19,6 +19,7 @@ import routes from "./routes";
 import prisma from './utils/prisma';
 import { createServer } from 'node:http';
 import { attachC4Realtime } from './services/c4Realtime';
+import { scheduleOvernightClosure } from './services/overnightClosure';
 import { jwtSecret } from './config';
 
 const app = express();
@@ -72,5 +73,6 @@ app.use((err: any, req: express.Request, res: express.Response, _next: express.N
 const httpServer = createServer(app);
 attachC4Realtime(httpServer, prisma, jwtSecret);
 httpServer.listen(PORT, "0.0.0.0", () => {
+  scheduleOvernightClosure(prisma);
   console.log(`Sistema Garagem rodando em http://0.0.0.0:${PORT}`);
 });
