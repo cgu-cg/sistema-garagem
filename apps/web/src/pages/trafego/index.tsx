@@ -1,7 +1,7 @@
 import { useAllowAutomaticUpdate } from '@/lib/appVersion';
 import { changeTrafficDate, editDatedTraffic, editRecurringTraffic, trafficEditorPayload, type TrafficEditorDraft } from '@/lib/trafficEditor';
 import { useEffect, useRef, useState } from 'react';
-import { Bus, CalendarClock, Plus, Pencil, Trash2, ArrowLeft, Save, Check, GripVertical } from 'lucide-react';
+import { Bus, CalendarClock, Plus, Pencil, Trash2, ArrowLeft, Save, Check, GripVertical, History } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -16,6 +16,8 @@ import { confirmTrafficRow, moveTrafficRow, renumberTrafficRows } from '@/lib/tr
 import { useTrafficRowDrag } from '@/lib/useTrafficRowDrag';
 import { ZodError } from 'zod';
 import { trafficScaleLinkOptions } from '@/lib/trafficScaleLinks';
+import { groupTrafficPeriods, type TrafficPeriod } from '@/lib/trafficHistory';
+import { formatTrafficDate, TrafficHistoryDialog, type TrafficHistorySelection } from './TrafficHistoryDialog';
 
 type Model = Omit<TrafficModelCommand, 'funcionamento'> & { chave: string };
 type Catalog = { padroes: Model[]; excecoes: TrafficCommand[] };
@@ -31,7 +33,7 @@ function today() {
   return ['year', 'month', 'day'].map(type => parts.find(p => p.type === type)!.value).join('-');
 }
 function dateRange({ dataOperacao, dataOperacaoFinal }: TrafficCommand['contexto']) {
-  const format = (date: string) => date.split('-').reverse().join('/');
+  const format = formatTrafficDate;
   return dataOperacaoFinal && dataOperacaoFinal !== dataOperacao
     ? format(dataOperacao) + ' a ' + format(dataOperacaoFinal) : format(dataOperacao);
 }
@@ -44,6 +46,8 @@ export function TrafegoPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [creating, setCreating] = useState(false);
+  const [linkedOpen, setLinkedOpen] = useState(false);
+  const [history, setHistory] = useState<TrafficHistorySelection | null>(null);
   const [kind, setKind] = useState<'ESCALA' | 'SOLTURA'>('ESCALA');
   const [name, setName] = useState('');
   const [date, setDate] = useState(blankDate);
@@ -55,7 +59,7 @@ export function TrafegoPage() {
   const [draft, setDraft] = useState<TrafficEditorDraft | null>(null);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
-  useAllowAutomaticUpdate(!draft && !creating && !saving && !dirty);
+  useAllowAutomaticUpdate(!draft && !creating && !linkedOpen && !history && !saving && !dirty);
   const [pendingRows, setPendingRows] = useState<Set<string>>(new Set());
   const [rowNotice, setRowNotice] = useState('');
   const request = useRef(0);
@@ -93,15 +97,6 @@ export function TrafegoPage() {
   function openModel(item: Model) {
     try { beginEdit(editRecurringTraffic(item, maintenanceOperationId)); }
     catch (e) { toast.error(e instanceof Error ? e.message : 'Não foi possível abrir o modelo.'); }
-  }
-  function scaleLinkDescription(item: Model | TrafficCommand) {
-    if (item.origemCarros !== 'ESCALA' || item.contexto.turno === 'VESPERTINO') return 'Sem vínculo';
-    const dataOperacao = 'dataOperacao' in item.contexto ? item.contexto.dataOperacao : '';
-    const options = trafficScaleLinkOptions(catalog, { ...item,
-      funcionamento: dataOperacao ? 'DATA' : 'RECORRENTE',
-      contexto: { ...item.contexto, dataOperacao },
-    });
-    return options[0]?.label ?? 'Indisponível no catálogo';
   }
   const bases = catalog ? [
     ...catalog.padroes.filter(p => p.contexto.garagem === garagem && (p.tipo === kind || kind === 'SOLTURA' && p.tipo === 'ESCALA')).map(p => ({ key: p.chave, label: `${p.tipo === 'ESCALA' ? 'Escala de Carros' : 'Soltura'}: ${p.nome}`, itens: p.itens })),
@@ -240,15 +235,100 @@ export function TrafegoPage() {
     </section>
   </main>;
 
+  const periods = groupTrafficPeriods(catalog?.excecoes ?? []);
+  const scalePeriods = periods.filter(group => group[0].tipo === 'ESCALA');
+  const releasePeriods = periods.filter(group => group[0].tipo === 'SOLTURA' && group[group.length - 1].origemCarros !== 'ESCALA');
+  const linkedPeriods = periods.filter(group => group[0].tipo === 'SOLTURA' && group[group.length - 1].origemCarros === 'ESCALA');
+  const linkedModels = catalog?.padroes.filter(item => item.tipo === 'SOLTURA' && item.origemCarros === 'ESCALA') ?? [];
+
+  function editPeriod(item: TrafficCommand) {
+    setHistory(null);
+    setLinkedOpen(false);
+    beginEdit(editDatedTraffic(item));
+  }
+
+  function showHistory(selection: TrafficHistorySelection) {
+    setLinkedOpen(false);
+    setHistory(selection);
+  }
+
+  function periodActions(periods: TrafficPeriod) {
+    return <div className="flex flex-wrap gap-2">
+      <Button variant="outline" className="rounded-full" onClick={() => editPeriod(periods[periods.length - 1])}><Pencil className="mr-2 h-4 w-4" />Editar</Button>
+      <Button variant="outline" className="rounded-full" onClick={() => showHistory({ periods })}><History className="mr-2 h-4 w-4" />Histórico</Button>
+    </div>;
+  }
+
+  function periodCard(periods: TrafficPeriod) {
+    const item = periods[periods.length - 1];
+    const active = periods.find(version => version.contexto.dataOperacao <= today()
+      && (version.contexto.dataOperacaoFinal ?? version.contexto.dataOperacao) >= today());
+    const pending = item.contexto.dataOperacao > today();
+    return <article key={JSON.stringify([item.tipo, item.contexto])} className={card}>
+      <h3 className="font-semibold">{item.nome}</h3>
+      <p className="mt-2 text-sm text-muted-foreground">{pending ? 'Programada: ' : ''}{dateRange(item.contexto)} · {days[item.contexto.escalaTipo]} · {item.contexto.turno.toLowerCase()} · {item.itens.length} viagens</p>
+      {active && active !== item && <p className="mt-1 text-sm text-muted-foreground">Vigente: {dateRange(active.contexto)} · {active.itens.length} viagens</p>}
+      <div className="mt-4">{periodActions(periods)}</div>
+    </article>;
+  }
+
+  function modelActions(item: Model) {
+    return <div className="flex flex-wrap gap-2">
+      <Button variant="outline" className="rounded-full" onClick={() => { setLinkedOpen(false); openModel(item); }}><Pencil className="mr-2 h-4 w-4" />Editar</Button>
+      <Button variant="outline" className="rounded-full" onClick={() => showHistory({ model: item })}><History className="mr-2 h-4 w-4" />Histórico</Button>
+    </div>;
+  }
+
+  function modelCard(item: Model) {
+    return <article key={item.chave} className={card}>
+      <h3 className="font-semibold">{item.nome}</h3>
+      <p className="mt-2 text-sm text-muted-foreground">Recorrente · {days[item.contexto.escalaTipo]} · {item.contexto.turno.toLowerCase()} · {item.itens.length} viagens</p>
+      <div className="mt-4">{modelActions(item)}</div>
+    </article>;
+  }
+
   return <main className="mx-auto max-w-7xl space-y-6 p-4 md:p-8">
     <header className="flex flex-wrap items-center justify-between gap-4"><div><h1 className="text-3xl font-bold tracking-tight">Escalas e solturas</h1><p className="mt-2 text-sm text-muted-foreground">Edite os modelos recorrentes e as exceções por data.</p></div>
       <Button disabled={!catalog || loading} onClick={() => create()} className="rounded-full bg-[#164E3A] text-white hover:bg-[#113C2D]"><Plus className="mr-2 h-4 w-4" />Criar escala ou soltura</Button></header>
     <div className="flex items-center gap-3"><label htmlFor="traffic-garage" className="text-sm">Garagem</label><select id="traffic-garage" className={`${select} max-w-40`} value={garagem} disabled={user?.role !== 'ADMIN' || loading} onChange={e => setGaragem(e.target.value as 'VCG' | 'VCM')}><option>VCG</option><option>VCM</option></select><Button variant="outline" disabled={loading} onClick={() => void load()}>Recarregar</Button></div>
     {loading && <p role="status">Carregando programações…</p>}{error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-rose-700">{error}</p>}
-    {catalog && <div className="grid gap-6 lg:grid-cols-2">{(['ESCALA', 'SOLTURA'] as const).map(type => <section key={type} className="space-y-3"><h2 className="flex items-center gap-2 text-xl font-semibold">{type === 'ESCALA' ? <CalendarClock className="h-5 w-5" /> : <Bus className="h-5 w-5" />}{type === 'ESCALA' ? 'Escalas' : 'Solturas'}</h2>
-      {catalog.excecoes.filter(item => item.tipo === type).map(item => <article key={JSON.stringify(item.contexto)} className={card}><div className="mb-3 flex items-center justify-between gap-3"><h3 className="font-semibold">{item.nome}</h3><span className="rounded-full bg-emerald-50 px-3 py-1 text-xs text-emerald-800">{item.contexto.dataOperacaoFinal && item.contexto.dataOperacaoFinal !== item.contexto.dataOperacao ? 'Programação por período' : 'Exceção por data'}</span></div><p className="text-sm text-muted-foreground">{dateRange(item.contexto)} · {days[item.contexto.escalaTipo]} · {item.contexto.turno.toLowerCase()} · {item.itens.length} viagens</p>{item.tipo === 'SOLTURA' && <p className="mt-2 text-sm text-muted-foreground"><span className="font-medium text-foreground">Escala vinculada:</span> {scaleLinkDescription(item)}</p>}<Button variant="outline" className="mt-4 rounded-full" onClick={() => beginEdit(editDatedTraffic(item))}><Pencil className="mr-2 h-4 w-4" />Editar</Button></article>)}
-      {catalog.padroes.filter(item => item.tipo === type).map(item => <article key={item.chave} className={card}><h3 className="font-semibold">{item.nome}</h3><p className="mt-2 text-sm text-muted-foreground">Recorrente · {days[item.contexto.escalaTipo]} · {item.contexto.turno.toLowerCase()} · {item.itens.length} viagens</p>{item.tipo === 'SOLTURA' && <p className="mt-2 text-sm text-muted-foreground"><span className="font-medium text-foreground">Escala vinculada:</span> {scaleLinkDescription(item)}</p>}<Button variant="outline" className="mt-4 rounded-full" onClick={() => openModel(item)}><Pencil className="mr-2 h-4 w-4" />Editar</Button></article>)}
-    </section>)}</div>}
+    {catalog && <div className="grid gap-6 lg:grid-cols-2">
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-xl font-semibold"><CalendarClock className="h-5 w-5" />Escalas</h2>
+          {(linkedPeriods.length > 0 || linkedModels.length > 0) && <Button variant="outline" size="sm" onClick={() => setLinkedOpen(true)}>
+            Gerenciar Solturas vinculadas
+          </Button>}
+        </div>
+        {scalePeriods.map(periodCard)}
+        {catalog.padroes.filter(item => item.tipo === 'ESCALA').map(modelCard)}
+      </section>
+      <section className="space-y-3">
+        <h2 className="flex items-center gap-2 text-xl font-semibold"><Bus className="h-5 w-5" />Solturas sem escala</h2>
+        {releasePeriods.map(periodCard)}
+        {catalog.padroes.filter(item => item.tipo === 'SOLTURA' && item.origemCarros !== 'ESCALA').map(modelCard)}
+      </section>
+    </div>}
+    <Dialog open={linkedOpen} onOpenChange={setLinkedOpen}>
+      <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto rounded-2xl">
+        <DialogTitle>Solturas vinculadas</DialogTitle>
+        <DialogDescription>Programações que usam os carros da Escala vigente.</DialogDescription>
+        <ul className="divide-y">
+          {linkedPeriods.map(periods => {
+            const item = periods[periods.length - 1];
+            return <li className="flex flex-wrap items-center justify-between gap-2 py-3" key={JSON.stringify(item.contexto)}>
+              <div><p className="font-medium">{item.nome}</p><p className="text-sm text-muted-foreground">{dateRange(item.contexto)}</p></div>
+              {periodActions(periods)}
+            </li>;
+          })}
+          {linkedModels.map(item => <li className="flex flex-wrap items-center justify-between gap-2 py-3" key={item.chave}>
+            <div><p className="font-medium">{item.nome}</p><p className="text-sm text-muted-foreground">Recorrente</p></div>
+            {modelActions(item)}
+          </li>)}
+        </ul>
+      </DialogContent>
+    </Dialog>
+    {history && <TrafficHistoryDialog selection={history} onClose={() => setHistory(null)} onEdit={editPeriod} />}
     <Dialog open={creating} onOpenChange={setCreating}><DialogContent className="max-h-[90vh] overflow-y-auto rounded-2xl"><DialogTitle>Criar escala ou soltura</DialogTitle><DialogDescription>Escolha as datas e comece do zero ou copie uma programação.</DialogDescription>
       <form className="space-y-4" onSubmit={e => { e.preventDefault(); begin(); }}>
         <label className="block space-y-1 text-sm"><span>O que deseja criar?</span><select className={select} value={kind} onChange={e => { setKind(e.target.value as typeof kind); setBase(''); setTurn('MATUTINO'); }}><option value="ESCALA">Escala de carros</option><option value="SOLTURA">Soltura</option></select></label>

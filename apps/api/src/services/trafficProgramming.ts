@@ -5,7 +5,7 @@ import { canWriteDailyScale } from './operationalAccess';
 import { MvpError, operationalContext } from './mvpTemporal';
 import { notifyC4Updated } from './c4Events';
 import { addDays } from './c4Temporal';
-import { effectiveTrafficModel, preserveTrafficModel } from './trafficModelHistory';
+import { effectiveTrafficModel, modelEffectiveDate, preserveTrafficModel } from './trafficModelHistory';
 
 type Context = TemplateContext & { dataOperacao: string };
 type Reader = Partial<Pick<PrismaClient, 'trafegoProgramacao' | 'trafegoModelo' | 'trafegoModeloVersao'>>;
@@ -60,6 +60,30 @@ export async function listTraffic(db: PrismaClient, userId: number | undefined, 
     contexto: { garagem: record.garagem, escalaTipo: record.escalaTipo, turno: record.turno, dataOperacao: record.dataOperacao, dataOperacaoFinal: record.dataOperacaoFinal },
     ...contentFields(record.conteudo),
   })) };
+}
+export async function listTrafficModelHistory(db: PrismaClient, userId: number | undefined, key: unknown, garage: unknown) {
+  if (garage !== 'VCG' && garage !== 'VCM') throw new MvpError(400, 'Informe a garagem.');
+  await authorize(db, userId, garage);
+  const entry = trafficCatalog(garage).find(item => item.chave === key);
+  if (!entry) throw new MvpError(404, 'Modelo recorrente não encontrado.');
+  return db.$transaction(async tx => {
+    const model = await tx.trafegoModelo.findUnique({
+      where: { tipo_garagem_escalaTipo_turno: { tipo: entry.tipo, ...entry.contexto } },
+    });
+    if (!model) return [];
+    const versions = await tx.trafegoModeloVersao.findMany({
+      where: { modeloId: model.id }, orderBy: { revisao: 'asc' },
+    });
+    const history = versions.map(version => ({
+      revisao: version.revisao, nome: version.nome, vigenteDesde: version.vigenteDesde,
+      registradoEm: version.createdAt.toISOString(), ...contentFields(version.conteudo),
+    }));
+    if (!history.some(version => version.revisao === model.revisao)) history.push({
+      revisao: model.revisao, nome: model.nome, vigenteDesde: modelEffectiveDate(model),
+      registradoEm: model.updatedAt.toISOString(), ...contentFields(model.conteudo),
+    });
+    return history;
+  }, { isolationLevel: 'Serializable' });
 }
 export function assertTrafficDate(command: TrafficCommand, now: Date) {
   const today = operationalContext(now).today;

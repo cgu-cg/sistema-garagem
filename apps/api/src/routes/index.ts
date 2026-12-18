@@ -36,6 +36,7 @@ import * as escalaCarrosController from '../controllers/escalaCarros';
 
 const router: Router = Router();
 router.get("/trafego/programacoes", authenticate, trafficProgramming.list);
+router.get("/trafego/programacoes/historico", authenticate, trafficProgramming.history);
 router.post("/trafego/programacoes", authenticate, trafficProgramming.save);
 
 router.get("/escala-carros", authenticate, operationalAccess('scale'), escalaCarrosController.list);

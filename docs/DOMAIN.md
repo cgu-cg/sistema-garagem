@@ -67,6 +67,12 @@ a grade original. A nova vigência recebe a grade editada. A conferência
 da revisão, as verificações operacionais e a gravação ocorrem na mesma
 transação, com bloqueios compatíveis com o início da Soltura.
 
+No catálogo de Tráfego, vigências contíguas com o mesmo nome, tipo e
+contexto aparecem em um cartão. O histórico compara as grades disponíveis
+e mostra viagens incluídas, retiradas e alteradas. Versões recorrentes
+são consultadas pelo histórico do modelo. Solturas com vínculo explícito
+à Escala ficam acessíveis em Gerenciar Solturas vinculadas.
+
 O SQL revisável em `docs/sql/2026-12-08-trafego-programacao-periodo.sql`
 adiciona a data final e preenche as exceções existentes com a própria data
 inicial. Aplicar no banco autorizado antes de publicar a API e o frontend.

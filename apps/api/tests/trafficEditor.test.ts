@@ -1,3 +1,5 @@
+import type { TrafficCommand } from '../../web/src/lib/trafficSchema';
+import { compareTrafficVersions, groupTrafficPeriods } from '../../web/src/lib/trafficHistory';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { changeTrafficDate, editDatedTraffic, editRecurringTraffic, trafficEditorPayload } from '../../web/src/lib/trafficEditor';
@@ -33,4 +35,38 @@ test('primeira edição do JSON recebe IDs próprios; modelo salvo conserva os I
   assert.equal(editRecurringTraffic({ ...item, revisao: 0 }, () => 'novo').itens[0].id, 'trafego-novo');
   assert.equal(editRecurringTraffic(item, () => 'novo').itens[0].id, 'linha1');
   assert.ok(!trafficModelCommandSchema.safeParse({ ...item, funcionamento: 'RECORRENTE', contexto: { ...item.contexto, dataOperacao: '2026-11-09' } }).success);
+});
+
+test('histórico reúne vigências contíguas e separa exceções sobrepostas e intervalos independentes', () => {
+  const period = (start: string, end: string, turno: 'MATUTINO' | 'VESPERTINO' = 'MATUTINO'): TrafficCommand => ({
+    tipo: 'SOLTURA', nome: 'Férias', revisao: 1, itens: [],
+    contexto: { garagem: 'VCG', escalaTipo: 'SEG_SEX', turno, dataOperacao: start, dataOperacaoFinal: end },
+  } as const);
+  const first = period('2026-12-09', '2026-12-14');
+  const second = period('2026-12-15', '2026-12-17');
+  const third = period('2026-12-18', '2027-01-31');
+  const point = period('2026-12-12', '2026-12-12');
+  const other = period('2027-02-02', '2027-02-03');
+  const evening = period('2026-12-15', '2026-12-17', 'VESPERTINO');
+  assert.deepEqual(groupTrafficPeriods([third, other, second, point, evening, first]),
+    [[other], [first, second, third], [evening], [point]]);
+});
+
+test('histórico mostra retiradas, inclusões e alterações sem transformar renumeração em edição', () => {
+  const row = (id: string, ordem: number, saidaGaragem = '04:30') => ({
+    id, ordem, linha: id, tabela: '1', carroProgramado: '', saidaGaragem,
+  });
+  const snapshot = (itens: ReturnType<typeof row>[]) => ({
+    nome: 'Férias', revisao: 1, vigenteDesde: '2026-12-15', itens,
+  });
+  const change = compareTrafficVersions(
+    snapshot([row('073', 1), row('230', 2), row('474', 3)]),
+    snapshot([row('230', 1, '04:45'), row('474', 2), row('020', 3)]),
+  );
+  assert.deepEqual(change.added.map(item => item.id), ['020']);
+  assert.deepEqual(change.removed.map(item => item.id), ['073']);
+  assert.deepEqual(change.changed.map(item => [item.row.id, item.changes]), [
+    ['230', [{ label: 'Saída da garagem', from: '04:30', to: '04:45' }]],
+  ]);
+  assert.equal(change.reordered, false);
 });

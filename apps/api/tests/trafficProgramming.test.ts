@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { dateProgramming, listTraffic, saveTraffic, trafficCatalog, resolveDateProgramming } from '../src/services/trafficProgramming';
+import { dateProgramming, listTraffic, listTrafficModelHistory, saveTraffic, trafficCatalog, resolveDateProgramming } from '../src/services/trafficProgramming';
 import { trafficCommandSchema, trafficRowsSchema } from '../src/services/trafficSchema';
 import { trafficCommandSchema as clientSchema } from '../../web/src/lib/trafficSchema';
 import { currentScaleTemplate } from '../src/data/scheduleTemplates';
@@ -41,6 +41,8 @@ function fixture() {
       update: async ({ where, data: value }: any) => { const record = data.models.find((r: any) => r.id === where.id); Object.assign(record, value); return record; },
     },
     trafegoModeloVersao: {
+      findMany: async ({ where }: any) => data.versions.filter((r: any) => r.modeloId === where.modeloId)
+        .sort((a: any, b: any) => a.revisao - b.revisao),
       findFirst: async ({ where }: any) => data.versions.filter((r: any) => r.modeloId === where.modeloId && r.vigenteDesde <= where.vigenteDesde.lte)
         .sort((a: any, b: any) => b.vigenteDesde.localeCompare(a.vigenteDesde) || b.revisao - a.revisao)[0] ?? null,
       findUnique: async ({ where }: any) => data.versions.find((r: any) => r.modeloId === where.modeloId_revisao.modeloId && r.revisao === where.modeloId_revisao.revisao) ?? null,
@@ -117,6 +119,18 @@ test('permissão de Tráfego exige ADMIN ou Soltura com garagem, inclusive nos a
 
 const { dataOperacao: _modelDate, ...modelContext } = context;
 const modelCommand = { ...command, contexto: modelContext, funcionamento: 'RECORRENTE' } as const;
+test('histórico recorrente retorna as grades salvas e respeita a garagem autorizada', async () => {
+  const f = fixture();
+  const key = 'ESCALA_VCG_SEG_SEX_MATUTINO';
+  assert.deepEqual(await listTrafficModelHistory(f.db, 1, key, 'VCG'), []);
+  await saveTraffic(f.db, 1, modelCommand, now);
+  await saveTraffic(f.db, 1, { ...modelCommand, revisao: 1, itens: [{ ...row, saidaGaragem: '04:30' }] },
+    () => new Date('2026-11-03T16:00:00Z'));
+  const history = await listTrafficModelHistory(f.db, 1, key, 'VCG');
+  assert.deepEqual(history.map(version => [version.revisao, version.itens[0].saidaGaragem]), [[1, '04:20'], [2, '04:30']]);
+  await assert.rejects(listTrafficModelHistory(f.db, 1, key, 'VCM'), (e: any) => e.status === 403);
+});
+
 test('vinculo persiste em excecao/modelo e segue vigencia, sem alterar linhas e horarios', async () => {
   const f = fixture();
   const source = { ...modelCommand, tipo: 'SOLTURA', origemCarros: 'ESCALA' };
