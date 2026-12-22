@@ -40,6 +40,7 @@ function fixture() {
   coresFrota: { '4000': 'AZUL', '4001': 'AZUL' }, reservaPorCor: { updatedAt: null }, fluxo: { ciFinalizada: false } };
  const prepare: any = async () => ({ contexto: context, escala: scale, itens: rows, disponibilidade: { reserva: scale.reserva, defeitosGaragem: [] } });
  const db: any = {
+  trafegoProgramacao: { findFirst: async () => ({ conteudo: JSON.stringify({ version: 1, itens: rows }) }) },
   user: { findUnique: async () => ({ role, garagem: 'VCG' }) },
   $queryRaw: async (sql: TemplateStringsArray) => { locks.push(sql.join('?')); },
   folhaSoltura: { findUnique: async () => sheet,

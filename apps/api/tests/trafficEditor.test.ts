@@ -70,3 +70,23 @@ test('histórico mostra retiradas, inclusões e alterações sem transformar ren
   ]);
   assert.equal(change.reordered, false);
 });
+
+test('período vespertino mantém o turno ao começar em um sábado', () => {
+  const draft = editDatedTraffic({ ...item, tipo: 'SOLTURA', itens: [{ ...item.itens[0], carroProgramado: '' }],
+    contexto: { ...item.contexto, dataOperacao: '2026-12-18', turno: 'VESPERTINO' } });
+  const changed = changeTrafficDate(draft, '2026-12-19');
+  assert.equal(changed.contexto.escalaTipo, 'SEG_SEX');
+  assert.equal(changed.contexto.turno, 'VESPERTINO');
+});
+
+test('editor envia a vigência separada do período e limpa o motivo na reabertura', () => {
+  const contexto = { ...item.contexto, dataOperacao: '2026-01-01', dataOperacaoFinal: '2026-01-30' };
+  const draft = editDatedTraffic({ ...item, contexto, programacaoId: 8 });
+  const payload = trafficEditorPayload({ ...draft, aplicarDesde: '2026-01-06', motivo: ' Ajuste ' });
+  assert.ok('aplicarDesde' in payload);
+  assert.deepEqual(payload.contexto, contexto);
+  assert.deepEqual(payload.origem, contexto);
+  assert.equal(payload.aplicarDesde, '2026-01-06');
+  assert.equal(payload.motivo, 'Ajuste');
+  assert.equal(editDatedTraffic(payload).motivo, undefined);
+});

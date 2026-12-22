@@ -1,8 +1,9 @@
+import { operationalRead } from '../stores/traffic';
 import { trafficRowsSchema, type TrafficRow } from './trafficSchema';
 import { SolturaItem } from '@/data/solturaTypes';
 import { api } from './api';
 import { z } from 'zod';
-import { currentScaleTemplate, retiredScaleRows } from '../data/scheduleTemplates';
+import { retiredScaleRows } from '../data/scheduleTemplates';
 export interface EscalaContext { garagem: 'VCG' | 'VCM'; escalaTipo: 'SEG_SEX' | 'SABADO' | 'DOM_FER'; turno: 'MATUTINO' | 'VESPERTINO' | 'PADRAO' }
 export interface SharedEscala { contexto: EscalaContext; revisao: number; publicada: boolean; itens: SolturaItem[] }
 export function scaleItems(items: SolturaItem[]) {
@@ -80,7 +81,7 @@ const dailyResponseSchema = z.object({
 }).strict();
 export function validateDailyEscala(value: unknown, contexto: DailyEscala['contexto']): DailyEscala {
   const parsed = dailyResponseSchema.parse(value);
-  const ids = new Set([...(parsed.programacao ?? currentScaleTemplate(contexto)), ...retiredScaleRows(contexto)].map(i => i.id));
+  const ids = new Set([...(parsed.programacao ?? []), ...retiredScaleRows(contexto)].map(i => i.id));
   if (parsed.foraMolde?.some(item => {
     const old = retiredScaleRows(contexto).find(row => row.id === item.id);
     return !old || old.linha !== item.linha || old.tabela !== item.tabela || old.saidaGaragem !== item.saidaGaragem
@@ -106,8 +107,8 @@ export function validateDailyEscala(value: unknown, contexto: DailyEscala['conte
   }
   return parsed;
 }
-export const loadDailyEscala = async (contexto: DailyEscala['contexto']) => validateDailyEscala(
-  await api.get<DailyEscala>('/escala-carros/diaria', { params: { ...contexto } }), contexto);
+export const loadDailyEscala = async (contexto: DailyEscala['contexto']) => operationalRead('ESCALA', contexto, async () => validateDailyEscala(
+  await api.get<DailyEscala>('/escala-carros/diaria', { params: { ...contexto } }), contexto));
 export const saveDailyEscala = async (contexto: DailyEscala['contexto'], revisao: number, id: string, carroSubstituido: string, base: string, retirada?: ScaleWithdrawal, confirmarBloqueadoCI?: string) =>
   validateDailyEscala(await api.post<DailyEscala>('/escala-carros/diaria', { contexto, revisao, id, carroSubstituido, base, retirada, confirmarBloqueadoCI }), contexto);
 export const saveDailyScaleCard = async (contexto: DailyEscala['contexto'], revisao: number, mutation: CardMutation) =>

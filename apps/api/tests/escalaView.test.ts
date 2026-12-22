@@ -1,3 +1,4 @@
+import { currentScaleTemplate } from '../../web/src/data/scheduleTemplates';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Module from 'node:module';
@@ -45,7 +46,7 @@ test('MOTO salvo oferece edicao somente fora do modo consulta', () => {
   assert.doesNotMatch(readonly, /button|input|Alterar MOTO/);
 });
 const contexto = { garagem: 'VCG', escalaTipo: 'SEG_SEX', turno: 'MATUTINO', dataOperacao: '2026-10-14' } as const;
-const rows = fixedScheduleRows(contexto).slice(0, 2);
+const rows = fixedScheduleRows(contexto, currentScaleTemplate(contexto)).slice(0, 2);
 const official: DailyEscala = { contexto, revisao: 0, itens: [], cardsOrigem: 'salvo', omitidosPadrao: 0,
   confirmadas: [],
   reservaPorCor: { updatedAt: '2026-10-16T15:00:00Z', grupos: ['AZUL', 'VERMELHO', 'MICRO', 'VERMELHO_AZUL', 'PRATA', 'OUTRO'].map(id => ({ id, titulo: id === 'VERMELHO_AZUL' ? 'VERMELHO/AZUL' : id, prefixos: id === 'AZUL' ? ['5001'] : [] })) },
@@ -123,15 +124,14 @@ test('Portaria e erro de alocacao nao recebem triangulo de bloqueio CI', () => {
   assert.match(ciHtml, /data-ci-alert="bloqueado"/);
 });
 
-test('Substituidos fica entre reserva e CI; risco aparece apenas na coluna de fixos', () => {
+test('Reserva antecede CI sem card Substituídos e o risco aparece apenas nos fixos', () => {
  const prefixo = rows[0].carroProgramado;
  const html = render(false, { schedules: [{ ...rows[0], carroSubstituido: '5001' }], official: { ...official,
   cards: [...official.cards, { id: 'SUBSTITUIDOS', titulo: 'SUBSTITUIDOS', modo: 'lista', itens: [{ id: '550e8400-e29b-41d4-a716-446655440000', prefixo }] }],
   historicoTrocas: [{ id: '550e8400-e29b-41d4-a716-446655440000', linhaId: rows[0].id,
     prefixo, substituto: '5001', destino: 'PENDENTE', motivo: '', usuarioId: 1, registradoEm: '2026-10-30T12:00:00Z' }] } });
- assert.ok(html.indexOf('RESERVA GARAGEM') < html.indexOf('SUBSTITUIDOS'));
- assert.ok(html.indexOf('SUBSTITUIDOS') < html.indexOf('BLOQUEADOS CI'));
- assert.match(html, /Tratar carro substituido/);
+ assert.match(html, /RESERVA GARAGEM[\s\S]*BLOQUEADOS CI/);
+ assert.doesNotMatch(html, /SUBSTITUIDOS|Tratar carro substituido/);
  assert.match(html, /<span class="font-bold [^"]*line-through decoration-current">/);
  assert.equal((html.match(/line-through/g) ?? []).length, 1);
  assert.doesNotMatch(render(false), /line-through/);

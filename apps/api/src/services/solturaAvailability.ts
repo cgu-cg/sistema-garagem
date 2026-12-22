@@ -12,7 +12,7 @@ import { officialGarageFleet } from './escalaAllocation';
 import type { PrismaClient, Soltura } from '@prisma/client';
 import { z } from 'zod';
 import { lockManualCI } from './c4Flow';
-import { finalizedReleaseRows, releaseScaleContext, updatedReleaseSheetRows } from './releaseProgramming';
+import { releaseScaleContext, updatedReleaseSheetRows } from './releaseProgramming';
 import { parseDailyContext, parseStoredDailyScale } from './escalaDiaria';
 import { canDispatch } from './operationalAccess';
 import { assertC4Read } from './c4Authorization';
@@ -102,10 +102,10 @@ export async function writeSafeRelease(db: PrismaClient, userId: number | undefi
 
     }
     if (independent) folha = await tx.folhaCI.findUnique({ where: { garagem_dataFolha: { garagem: releaseContext.garagem, dataFolha: dateValue(context.ciDate) } }, include: { itens: true } });
-    const liveProgramming = await finalizedReleaseRows(tx, releaseContext);
-    if (!liveProgramming) throw new AvailabilityError('ESCALA_NAO_FINALIZADA');
     const sourceScale = !independent ? await tx.escalaDiaria.findUnique({ where: { garagem_escalaTipo_turno_dataOperacao: scaleContext } }) : null;
-    const portaria = new Set((sourceScale ? parseStoredDailyScale(sourceScale.conteudo, scaleContext).cards ?? [] : [])
+    const scale = sourceScale ? parseStoredDailyScale(sourceScale.conteudo, scaleContext) : null;
+    if (!independent && scale?.fluxo?.status !== 'FINALIZADA') throw new AvailabilityError('ESCALA_NAO_FINALIZADA');
+    const portaria = new Set((scale?.cards ?? [])
       .filter(card => card.id === 'PORTARIA').flatMap(card => card.itens.map(item => item.prefixo)));
     const dailyRecords = await tx.soltura.findMany({ where: { garagem: releaseContext.garagem, dataOperacao: context.ciDate } });
     const programming = await updatedReleaseSheetRows(tx, releaseContext, releaseSheet,

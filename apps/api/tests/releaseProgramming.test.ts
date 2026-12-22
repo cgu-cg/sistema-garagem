@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { programReleaseRows, releaseScaleContext, finalizedReleaseRows } from '../src/services/releaseProgramming';
+import { rowsFromScale, programReleaseRows, releaseScaleContext, finalizedReleaseRows } from '../src/services/releaseProgramming';
 import { currentScaleTemplate, currentReleaseTemplate } from '../src/data/scheduleTemplates';
 import { applyReleaseRecords, isActiveReleaseRecord } from '../../web/src/lib/releaseSchedule';
 
@@ -40,6 +40,8 @@ test('vespertino ignora escala e substituicoes, mantendo apenas o molde sem prog
  const scale = currentScaleTemplate(context);
  assert.ok(programReleaseRows(evening, scale, [{ id: scale[0].id, carroSubstituido: '5001' }]).every(row => row.carroProgramado === ''));
  const db: any = { escalaDiaria: { findUnique: async () => { throw Error('Nao deve consultar escala'); } } };
+ await assert.rejects(finalizedReleaseRows(db, evening), /Programação não cadastrada/);
+ db.trafegoProgramacao = { findFirst: async () => ({ conteudo: JSON.stringify({ version: 1, itens: currentReleaseTemplate(evening) }) }) };
  const rows = await finalizedReleaseRows(db, evening);
  assert.equal(rows?.length, currentReleaseTemplate(evening).length);
  assert.ok(rows?.every(row => row.carroProgramado === ''));
@@ -65,4 +67,12 @@ test('reprogramar pendentes preserva carro e identificacao da viagem ja despacha
   assert.equal(merged[0].linha, 'ORIGINAL');
   assert.equal(merged[0].saidaGaragem, '04:00');
   assert.equal(applyReleaseRecords(after, {})[0].carroProgramado, '5001');
+});
+
+test('grade da Escala mantém viagens repetidas e aplica substituição pelo ID', () => {
+  const rows = [{ ...first, id: 'a', carroProgramado: '1001' }, { ...first, id: 'b', saidaGaragem: '04:25' }];
+  const result = rowsFromScale(rows, [{ id: 'b', carroSubstituido: '1002' }]);
+  assert.deepEqual(result.map(r => [r.id, r.carroProgramado]), [['a', '1001'], ['b', '1002']]);
+  assert.equal(result[1].saidaGaragem, '04:25');
+  assert.ok(rowsFromScale(rows, [], false).every(r => !r.carroProgramado));
 });

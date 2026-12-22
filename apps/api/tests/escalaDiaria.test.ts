@@ -27,6 +27,9 @@ function fixture() {
   const locks: string[] = [];
   const key = (where: any) => JSON.stringify(where.garagem_escalaTipo_turno_dataOperacao);
   const db: any = {
+    trafegoProgramacao: { findFirst: async ({ where }: any) => ({
+      conteudo: JSON.stringify({ version: 1, itens: fixedSchedule(where) }),
+    }) },
     __fleet: { source: 'real', data: fleetRows }, __blocks: [] as string[],
     folhaCI: {
       findFirst: async ({ where, orderBy, include }: any) => {
@@ -216,7 +219,7 @@ test('suspender escala libera carro, preserva referencia/auditoria e exige reati
   assert.equal(suspended.ocupacoes.some(i => i.chave === 'linha:' + original.id), false);
   assert.ok(suspended.reserva.includes('5001'));
   assert.deepEqual(validateDailyEscala(suspended, contexto), suspended);
-  assert.equal(applyDailySchedule(fixedScheduleRows(contexto), suspended).find(i => i.id === original.id)?.suspensa, true);
+  assert.equal(applyDailySchedule(fixedScheduleRows(contexto, currentScaleTemplate(contexto)), suspended).find(i => i.id === original.id)?.suspensa, true);
   await assert.rejects(saveEscalaDiaria(f.db, 1, command(3)), /Reative/);
   await assert.rejects(action(3, 'suspender-linha'), /suspensa/);
   const active = await action(3, 'reativar-linha');
@@ -294,7 +297,7 @@ test('escala usa JSON fixo e banco armazena somente a substituicao', async () =>
   const f = fixture();
   const before = JSON.stringify(fixedSchedule(contexto));
   const daily = await saveEscalaDiaria(f.db, 1, command());
-  const rows = applyDailySchedule(fixedScheduleRows(baseContext), daily);
+  const rows = applyDailySchedule(fixedScheduleRows(baseContext, currentScaleTemplate(baseContext)), daily);
   assert.equal(JSON.stringify(fixedSchedule(contexto)), before);
   assert.equal(rows.find(i => i.id === original.id)!.carroProgramado, original.carroProgramado);
   assert.equal(rows.find(i => i.id === original.id)!.carroSubstituido, '5001');
@@ -325,7 +328,7 @@ test('limpar linha restaura fixo sem confirmacao, libera substituto e preserva a
 });
 test('todos os campos fixos permanecem iguais apos substituir', async () => {
   const daily = await saveEscalaDiaria(fixture().db, 1, command());
-  const base = fixedScheduleRows(baseContext), row = applyDailySchedule(base, daily).find(i => i.id === original.id)!;
+  const base = fixedScheduleRows(baseContext, currentScaleTemplate(baseContext)), row = applyDailySchedule(base, daily).find(i => i.id === original.id)!;
   for (const key of ['linha', 'tabela', 'saidaGaragem', 'chegadaGaragem', 'carroProgramado'] as const)
     assert.equal(row[key], base.find(i => i.id === original.id)![key]);
 });
@@ -351,7 +354,7 @@ test('limpar substituicao ou informar carro original restaura valores fixos', as
     const f = fixture(); await saveEscalaDiaria(f.db, 1, command());
     const daily = await saveEscalaDiaria(f.db, 1, command(2, value));
     assert.deepEqual(daily.itens, []);
-    assert.equal(applyDailySchedule(fixedScheduleRows(baseContext), daily).find(i => i.id === original.id)!.carroProgramado, original.carroProgramado);
+    assert.equal(applyDailySchedule(fixedScheduleRows(baseContext, currentScaleTemplate(baseContext)), daily).find(i => i.id === original.id)!.carroProgramado, original.carroProgramado);
   }
 });
 test('revisao diaria obsoleta retorna 409 e preserva vencedor', async () => {
@@ -391,7 +394,7 @@ test('falha real de consulta preserva JSON visivel; recuperacao carrega substitu
   const load = f.db.escalaDiaria.findUnique;
   f.db.escalaDiaria.findUnique = async () => { throw new Error('Consulta indisponivel'); };
   await assert.rejects(readEscalaDiaria(f.db, contexto, 1));
-  assert.equal(applyDailySchedule(fixedScheduleRows(baseContext), null).find(i => i.id === original.id)!.carroProgramado, original.carroProgramado);
+  assert.equal(applyDailySchedule(fixedScheduleRows(baseContext, currentScaleTemplate(baseContext)), null).find(i => i.id === original.id)!.carroProgramado, original.carroProgramado);
   f.db.escalaDiaria.findUnique = load;
   assert.equal((await readEscalaDiaria(f.db, contexto, 1)).itens[0].carroSubstituido, '5001');
 });
@@ -407,7 +410,7 @@ test('JSON frontend e backend sao identicos em todos os oito contextos', () => {
     assert.deepEqual(fixedSchedule({ ...context, dataOperacao: contexto.dataOperacao }), currentScaleTemplate(context));
     const rows = currentScaleTemplate(context); assert.equal(new Set(rows.map(r => r.id)).size, rows.length);
   }
-  assert.equal(fixedScheduleToken(baseContext, original.id), JSON.stringify(original));
+  assert.equal(fixedScheduleToken(baseContext, original.id, currentScaleTemplate(baseContext)), JSON.stringify(original));
 });
 
 test('frontend recusa resposta malformada, duplicada ou de outra data', async () => {
@@ -551,14 +554,14 @@ test('confirmacao da linha persiste por data e e recuperada apos recarga', async
   assert.deepEqual(saved.confirmadas, [original.id]);
   const loaded = await readEscalaDiaria(f.db, contexto, 1);
   assert.deepEqual(loaded.confirmadas, [original.id]);
-  assert.equal(applyDailySchedule(fixedScheduleRows(baseContext), loaded).find(i => i.id === original.id)!.confirmada, true);
+  assert.equal(applyDailySchedule(fixedScheduleRows(baseContext, currentScaleTemplate(baseContext)), loaded).find(i => i.id === original.id)!.confirmada, true);
   const tomorrow = await readEscalaDiaria(f.db, { ...contexto, dataOperacao: '2026-10-15' }, 1);
   assert.deepEqual(tomorrow.confirmadas, []);
 });
 test('carro fixo livre pode ser confirmado sem substituicao e nao se torna LIBERADO', async () => {
   const saved = await saveEscalaDiaria(fixture().db, 1, command(1, ''));
   assert.deepEqual(saved.itens, []); assert.deepEqual(saved.confirmadas, [original.id]);
-  assert.equal(applyDailySchedule(fixedScheduleRows(baseContext), saved).find(i => i.id === original.id)!.status, 'PENDENTE');
+  assert.equal(applyDailySchedule(fixedScheduleRows(baseContext, currentScaleTemplate(baseContext)), saved).find(i => i.id === original.id)!.status, 'PENDENTE');
 });
 test('confirmacoes nao sao inferidas de registros antigos e novos bloqueios invalidam indicador', async () => {
   const f = fixture();
@@ -673,7 +676,7 @@ test('troca do molde preserva substituicoes antigas sem aplicar em outra viagem'
  const read = await readEscalaDiaria(f.db, contexto, 1);
  assert.deepEqual(read.itens, [old]); assert.equal(read.foraMolde.length, 1);
  assert.equal(read.foraMolde[0].linha, '323');
- assert.ok(!applyDailySchedule(fixedScheduleRows(baseContext), read).some(i => i.carroSubstituido === '5001'));
+ assert.ok(!applyDailySchedule(fixedScheduleRows(baseContext, currentScaleTemplate(baseContext)), read).some(i => i.carroSubstituido === '5001'));
  assert.deepEqual(validateDailyEscala(read, contexto).itens, [old]);
  await assert.rejects(saveEscalaDiaria(f.db, 1, command(1, '5002')), /somente para consulta/);
  assert.deepEqual(JSON.parse([...f.records.values()][0].conteudo), [old]);

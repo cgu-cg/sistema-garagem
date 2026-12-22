@@ -62,7 +62,7 @@ export function parseStoredDailyScale(conteudo: string | undefined, contexto: Re
   const programacao = ('programacao' in value ? value.programacao : undefined)
     ?? (conteudo !== undefined && contexto.garagem === 'VCM' && contexto.escalaTipo === 'SEG_SEX'
       ? legacyVcmWeekdays.map(row => ({ ...row, status: 'PENDENTE' as const })) : undefined);
-  const ids = new Set([...(programacao ?? fixedSchedule(contexto)), ...retiredScaleRows(contexto)].map(i => i.id));
+  const ids = new Set([...(programacao ?? (conteudo === undefined ? [] : fixedSchedule(contexto))), ...retiredScaleRows(contexto)].map(i => i.id));
   if (value.itens.some(i => !ids.has(i.id)) || value.confirmacoes.some(i => !ids.has(i.id))) throw new MvpError(409, 'Substituicoes fora da programacao fixa. Revisar sem descartar historico.');
   return { ...value, programacao, historicoTrocas: 'historicoTrocas' in value ? value.historicoTrocas : [], fluxo: 'fluxo' in value ? value.fluxo ?? null : null };
 }

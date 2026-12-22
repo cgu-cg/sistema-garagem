@@ -44,11 +44,12 @@ export const trafficModelCommandSchema = z.object({
   .refine(independent, 'Soltura vespertina possui apenas carro realizado.');
 export const trafficCommandSchema = z.object({
   ...commandFields, origem: trafficContextSchema.optional(),
+  aplicarDesde: trafficDate.optional(), motivo: z.string().trim().max(500).optional(),
   contexto: trafficContextSchema,
 }).strict().refine(({ contexto }) => !contexto.dataOperacaoFinal || contexto.dataOperacaoFinal >= contexto.dataOperacao,
   { path: ['contexto', 'dataOperacaoFinal'], message: 'A data final deve ser igual ou posterior à data inicial.' }).refine(scaleLink, 'Vínculo de carros exige Soltura matutina ou padrão.').refine(compatible, 'Escala não possui turno vespertino.')
   .refine(numericCars, 'Use apenas o número do carro programado na soltura.')
   .refine(independent, 'Soltura vespertina possui apenas carro realizado.');
 export type TrafficRow = z.infer<typeof trafficRowSchema>;
-export type TrafficCommand = z.infer<typeof trafficCommandSchema>;
+export type TrafficCommand = z.infer<typeof trafficCommandSchema> & { programacaoId?: number; vigenteDesde?: string };
 export type TrafficModelCommand = z.infer<typeof trafficModelCommandSchema>;

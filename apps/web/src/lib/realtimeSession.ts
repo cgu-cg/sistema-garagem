@@ -1,4 +1,4 @@
-export type C4Invalidation = { garagem: 'VCG' | 'VCM'; dataOperacional: string; dataFolha: string };
+export type C4Invalidation = { garagem: 'VCG' | 'VCM'; dataOperacional: string; dataFolha: string; programacao?: true };
 export type RealtimeListener = (event: C4Invalidation | null) => void;
 export interface RealtimeSocket {
   on(event: string, listener: (...args: any[]) => void): unknown;

@@ -1,12 +1,12 @@
 import type { SolturaItem } from '../data/solturaTypes';
 import type { DailyEscala, EscalaContext } from './sharedEscala';
-import { currentScaleTemplate } from '../data/scheduleTemplates';
+import type { TrafficRow } from './trafficSchema';
 
 export type FixedScaleRow = SolturaItem & { carroSubstituido?: string; confirmada?: boolean };
-export function fixedScheduleRows(contexto: EscalaContext, programacao = currentScaleTemplate(contexto)): FixedScaleRow[] {
+export function fixedScheduleRows(_contexto: EscalaContext, programacao: TrafficRow[] = []): FixedScaleRow[] {
   return programacao.map(i => ({ ...i, status: 'PENDENTE' }));
 }
-export function fixedScheduleToken(contexto: EscalaContext, id: string, programacao = currentScaleTemplate(contexto)) {
+export function fixedScheduleToken(_contexto: EscalaContext, id: string, programacao: TrafficRow[] = []) {
   return JSON.stringify(programacao.find(i => i.id === id));
 }
 export function applyDailySchedule(base: FixedScaleRow[], daily: DailyEscala | null): FixedScaleRow[] {

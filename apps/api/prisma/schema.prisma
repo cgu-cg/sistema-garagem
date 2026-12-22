@@ -484,6 +484,7 @@ model RevisaoFechamentoNoturno {
 }
 
 model TrafegoProgramacao {
+  versoes            TrafegoProgramacaoVersao[]
   id                 Int      @id @default(autoincrement())
   tipo               String   @db.NVarChar(10)
   nome               String   @db.NVarChar(150)
@@ -500,6 +501,23 @@ model TrafegoProgramacao {
 
   @@unique([tipo, garagem, escalaTipo, turno, dataOperacao, dataOperacaoFinal], map: "UQ_trafego_programacao_contexto")
   @@map("trafego_programacao")
+}
+
+model TrafegoProgramacaoVersao {
+  id            Int                @id @default(autoincrement())
+  programacaoId Int                @map("programacao_id")
+  programacao   TrafegoProgramacao @relation(fields: [programacaoId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  revisao       Int
+  vigenteDesde  String             @map("vigente_desde") @db.NVarChar(10)
+  nome          String             @db.NVarChar(150)
+  motivo        String?            @db.NVarChar(500)
+  conteudo      String             @db.NVarChar(Max)
+  responsavelId Int                @map("responsavel_id")
+  createdAt     DateTime           @default(dbgenerated("SYSUTCDATETIME()")) @map("created_at") @db.DateTime2
+
+  @@unique([programacaoId, revisao], map: "UQ_trafego_programacao_versao_revisao")
+  @@index([programacaoId, vigenteDesde, revisao], map: "IX_trafego_programacao_versao_vigencia")
+  @@map("trafego_programacao_versao")
 }
 
 model TrafegoModelo {

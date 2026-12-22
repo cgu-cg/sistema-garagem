@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dateProgramming, listTraffic, listTrafficModelHistory, saveTraffic, trafficCatalog, resolveDateProgramming } from '../src/services/trafficProgramming';
-import { trafficCommandSchema, trafficRowsSchema } from '../src/services/trafficSchema';
+import { trafficCommandSchema } from '../src/services/trafficSchema';
 import { trafficCommandSchema as clientSchema } from '../../web/src/lib/trafficSchema';
 import { currentScaleTemplate } from '../src/data/scheduleTemplates';
 import { defaultScheduleSelection } from '../../web/src/lib/scheduleSelection';
@@ -18,19 +18,29 @@ const row = { id: 'trafego-9a367235-3370-4e41-81f2-317513ef8ee6', linha: '999', 
 const command = { tipo: 'ESCALA', nome: 'Segunda com base de sábado', contexto: context, revisao: 0, itens: [row] } as const;
 const now = () => new Date('2026-11-02T16:00:00Z');
 function fixture() {
-  const data: any = { role: 'soltura', garage: 'VCG', daily: null, sheet: null, dispatch: null, rows: [], models: [], versions: [] };
+  const data: any = { role: 'soltura', garage: 'VCG', daily: null, sheet: null, dispatch: null, rows: [], models: [], versions: [], history: [] };
   const locks: string[] = [];
   const matches = (row: any, where: any) => Object.entries(where).every(([key, value]: [string, any]) => {
     if (typeof value !== 'object') return row[key] === value;
     return (value.gte === undefined || row[key] >= value.gte) && (value.lte === undefined || row[key] <= value.lte);
   });
   const db: any = {
-    user: { findUnique: async () => ({ role: data.role, garagem: data.garage }) },
+    trafegoProgramacaoVersao: {
+      findMany: async ({ where }: any) => data.history.filter((v: any) => matches(v, where)),
+      findFirst: async ({ where }: any) => data.history.filter((v: any) => matches(v, where)).at(-1) ?? null,
+      create: async ({ data: value }: any) => data.history.push({ ...value, createdAt: value.createdAt ?? now() }),
+    },
+    user: { findMany: async () => [{ id: 1, name: 'Teste' }], findUnique: async () => ({ role: data.role, garagem: data.garage }) },
     trafegoProgramacao: {
       findUnique: async ({ where }: any) => data.rows.find((r: any) => matches(r, where.tipo_garagem_escalaTipo_turno_dataOperacao_dataOperacaoFinal)) ?? null,
       findMany: async ({ where }: any) => data.rows.filter((r: any) => matches(r, where)),
-      findFirst: async ({ where }: any) => data.rows.filter((r: any) => matches(r, where))
-        .sort((a: any, b: any) => b.dataOperacao.localeCompare(a.dataOperacao) || a.dataOperacaoFinal.localeCompare(b.dataOperacaoFinal))[0] ?? null,
+      findFirst: async ({ where, include }: any) => {
+        const record = data.rows.filter((r: any) => matches(r, where))
+        .sort((a: any, b: any) => b.dataOperacao.localeCompare(a.dataOperacao) || a.dataOperacaoFinal.localeCompare(b.dataOperacaoFinal))[0] ?? null;
+        if (!include || !record) return record;
+        return { ...record, versoes: data.history.filter((v: any) => v.programacaoId === record.id &&
+          matches(v, include.versoes.where)).reverse() };
+      },
       create: async ({ data: value }: any) => { const record = { id: data.rows.length + 1, ...value }; data.rows.push(record); return record; },
       update: async ({ where, data: value }: any) => { const record = data.rows.find((r: any) => r.id === where.id); Object.assign(record, value); return record; },
     },
@@ -69,7 +79,7 @@ test('edita periodo de Soltura iniciado sem trocar a grade anterior', async () =
   const origem = { ...context, dataOperacaoFinal: '2026-11-13' };
   const source = { ...command, tipo: 'SOLTURA', contexto: origem };
   await saveTraffic(f.db, 1, source, now);
-  const draft = { ...source, origem, revisao: 1, contexto: { ...origem, dataOperacao: '2026-11-11' },
+  const draft = { ...source, origem, revisao: 1, aplicarDesde: '2026-11-11',
     itens: [{ ...row, saidaGaragem: '05:00' }] };
   const clock = () => new Date('2026-11-11T16:00:00Z');
 
@@ -80,12 +90,13 @@ test('edita periodo de Soltura iniciado sem trocar a grade anterior', async () =
 
   f.data.sheet = null;
   const saved = await saveTraffic(f.db, 1, draft, clock);
-  assert.equal(saved.revisao, 1);
+  assert.equal(saved.revisao, 2);
   assert.equal(f.data.rows[0].revisao, 2);
-  assert.equal(f.data.rows[0].dataOperacaoFinal, '2026-11-10');
+  assert.equal(f.data.rows.length, 1);
+  assert.equal(f.data.rows[0].dataOperacaoFinal, origem.dataOperacaoFinal);
   assert.equal((await dateProgramming(f.db, 'SOLTURA', { ...context, dataOperacao: '2026-11-10' }))[0].saidaGaragem, '04:20');
-  assert.equal((await dateProgramming(f.db, 'SOLTURA', draft.contexto))[0].saidaGaragem, '05:00');
-  await assert.rejects(saveTraffic(f.db, 1, draft, clock), /origem/);
+  assert.equal((await dateProgramming(f.db, 'SOLTURA', { ...context, dataOperacao: draft.aplicarDesde }))[0].saidaGaragem, '05:00');
+  await assert.rejects(saveTraffic(f.db, 1, draft, clock), /outro posto/);
 });
 
 const fleet = async () => ({ source: 'real', data: [{ idCarro: 4000, prefixo: '4000', garagem: 2, garagemNome: 'VCG' }] });
@@ -152,7 +163,7 @@ test('vinculo persiste em excecao/modelo e segue vigencia, sem alterar linhas e 
   await assert.rejects(saveTraffic(f.db, 1, { ...source, contexto: { ...modelContext, turno: 'VESPERTINO' }, itens: [{ ...row, carroProgramado: '' }] }, now));
 });
 
-test('inicio da Soltura vinculada usa escala finalizada; fotografia prevalece apos mudar vinculo', async () => {
+test('Soltura usa horário da Escala finalizada e ignora grade antiga da Soltura', async () => {
   const f = fixture();
   await saveTraffic(f.db, 1, modelCommand, now);
   await saveEscalaDiaria(f.db, 1, { contexto: context, revisao: 0, operacao: 'iniciar' }, fleet, async () => null, now);
@@ -162,12 +173,14 @@ test('inicio da Soltura vinculada usa escala finalizada; fotografia prevalece ap
   await saveEscalaDiaria(f.db, 1, { contexto: context, revisao: 1, id: row.id, carroSubstituido: '', base: fixedScheduleToken(context, row.id, [row]) }, fleet, async () => null, now);
   await saveEscalaDiaria(f.db, 1, { contexto: context, revisao: 2, operacao: 'finalizar' }, fleet, async () => null, now);
   const rows = await finalizedReleaseRows(f.db, context);
-  assert.equal(rows?.[0].carroProgramado, '4000'); assert.equal(rows?.[0].saidaGaragem, '05:00');
-  f.data.sheet = { status: 'EM_ANDAMENTO', conteudo: JSON.stringify({ version: 1, itens: rows, eventos: [] }) };
+  assert.equal(rows?.[0].carroProgramado, '4000'); assert.equal(rows?.[0].saidaGaragem, row.saidaGaragem);
   f.db.soltura.findMany = async () => [];
+  const preview = await readReleaseProgramming(f.db, context, 1, fleet, async () => null);
+  assert.deepEqual(preview.itens, rows);
+  f.data.sheet = { status: 'EM_ANDAMENTO', conteudo: JSON.stringify({ version: 1, itens: rows, eventos: [] }) };
   f.data.rows[0].conteudo = JSON.stringify({ version: 1, itens: [{ ...row, carroProgramado: '4999' }] });
   const read = await readReleaseProgramming(f.db, context, 1, fleet, async () => null);
-  assert.equal(read.itens[0].carroProgramado, '4000'); assert.equal(read.itens[0].saidaGaragem, '05:00');
+  assert.equal(read.itens[0].carroProgramado, '4000'); assert.equal(read.itens[0].saidaGaragem, row.saidaGaragem);
 });
 
 test('consulta atualiza somente pendentes de folha aberta e preserva conteudo finalizado sem escrita', async () => {
@@ -199,7 +212,7 @@ test('vigencia conserva dias anteriores, escolhe ultima revisao no dia e respeit
     await saveTraffic(f.db, 1, source, at('2026-11-02'));
     await saveTraffic(f.db, 1, { ...source, revisao: 1, itens: [{ ...row, linha: 'NOVA' }] }, at('2026-11-03'));
     await saveTraffic(f.db, 1, { ...source, revisao: 2, itens: [{ ...row, linha: 'ULTIMA' }] }, at('2026-11-03'));
-    assert.equal((await read('2026-11-01')).recorrente, false);
+    await assert.rejects(read('2026-11-01'), /Programação não cadastrada/);
     assert.equal((await read('2026-11-02')).itens[0].linha, '999');
     assert.equal((await read('2026-11-03')).itens[0].linha, 'ULTIMA');
     assert.equal((await read('2026-11-10')).itens[0].linha, 'ULTIMA');
@@ -216,7 +229,7 @@ test('primeira edicao preserva modelo legado apenas desde a ultima data conhecid
   const f = fixture();
   f.data.models.push({ id: 1, ...modelContext, tipo: 'ESCALA', nome: 'Legado', revisao: 7,
     responsavelId: 8, updatedAt: new Date('2026-11-03T02:00:00Z'), conteudo: JSON.stringify({ version: 1, itens: [row] }) });
-  assert.equal((await resolveDateProgramming(f.db, 'ESCALA', { ...context, dataOperacao: '2026-11-01' })).recorrente, false);
+  await assert.rejects(resolveDateProgramming(f.db, 'ESCALA', { ...context, dataOperacao: '2026-11-01' }), /Programação não cadastrada/);
   assert.equal((await dateProgramming(f.db, 'ESCALA', { ...context, dataOperacao: '2026-11-02' }))[0].linha, '999');
   await saveTraffic(f.db, 1, { ...modelCommand, revisao: 7, itens: [{ ...row, linha: 'NOVA' }] }, () => new Date('2026-11-03T16:00:00Z'));
   assert.equal(f.data.versions[0].vigenteDesde, '2026-11-02');
@@ -259,17 +272,17 @@ test('folhas finalizadas conservam conteudo apos nova vigencia, inclusive em con
   assert.equal(read.itens[0].linha, '999'); assert.equal(f.data.sheet.conteudo, releaseContent);
 });
 
-test('prioridade: data específica, recorrente salvo, JSON; isolamento por tipo, turno e garagem', async () => {
+test('prioridade: data específica, recorrente salvo, ausência; isolamento por tipo, turno e garagem', async () => {
   const f = fixture();
-  assert.equal((await dateProgramming(f.db, 'ESCALA', context)).length, 202);
+  await assert.rejects(dateProgramming(f.db, 'ESCALA', context), /Programação não cadastrada/);
   await saveTraffic(f.db, 1, modelCommand, now);
   assert.equal((await dateProgramming(f.db, 'ESCALA', { ...context, dataOperacao: '2026-11-10' }))[0].linha, '999');
   const resolved = await resolveDateProgramming(f.db, 'ESCALA', context);
   assert.equal(resolved.recorrente, true); assert.equal(resolved.excecao, false);
   await saveTraffic(f.db, 1, { ...command, itens: [{ ...row, linha: 'ESPECIAL' }] }, now);
   assert.equal((await dateProgramming(f.db, 'ESCALA', context))[0].linha, 'ESPECIAL');
-  assert.equal((await dateProgramming(f.db, 'SOLTURA', context)).length, 202);
-  assert.notEqual((await dateProgramming(f.db, 'ESCALA', { ...context, garagem: 'VCM' }))[0].linha, '999');
+  await assert.rejects(dateProgramming(f.db, 'SOLTURA', context), /Programação não cadastrada/);
+  await assert.rejects(dateProgramming(f.db, 'ESCALA', { ...context, garagem: 'VCM' }), /Programação não cadastrada/);
   assert.equal((await listTraffic(f.db, 1, 'VCG')).padroes[0].revisao, 1);
 });
 
@@ -354,8 +367,8 @@ test('cópia de sábado vale só para a segunda escolhida, sem modificar JSON ne
   await saveTraffic(f.db, 1, { ...command, itens: saturday }, now);
   assert.equal(defaultScheduleSelection(context.dataOperacao).dayType, 'SEG_SEX');
   assert.equal((await dateProgramming(f.db, 'ESCALA', context)).length, 108);
-  assert.equal((await dateProgramming(f.db, 'ESCALA', { ...context, dataOperacao: '2026-11-10' })).length, 202);
-  assert.equal((await dateProgramming(f.db, 'SOLTURA', context)).length, 202);
+  await assert.rejects(dateProgramming(f.db, 'ESCALA', { ...context, dataOperacao: '2026-11-10' }), /Programação não cadastrada/);
+  await assert.rejects(dateProgramming(f.db, 'SOLTURA', context), /Programação não cadastrada/);
   assert.equal(JSON.stringify(saturday), before);
 });
 
@@ -397,7 +410,7 @@ test('início da Escala fotografa a exceção e cliente aceita IDs novos e token
   const read = await readEscalaDiaria(f.db, context, 1, fleet, async () => null);
   assert.equal(read.programacao[0].linha, '999');
   await saveEscalaDiaria(f.db, 1, { contexto: context, revisao: 2, operacao: 'finalizar' }, fleet, async () => null, now);
-  assert.equal((await finalizedReleaseRows(f.db, context))?.length, 202);
+  assert.deepEqual((await finalizedReleaseRows(f.db, context))?.map(r => r.id), [row.id]);
 });
 
 test('Soltura seleciona novas linhas por data e mantém vespertino sem carro programado', async () => {
@@ -415,7 +428,7 @@ test('schemas espelhados validam campos, datas, turno, IDs duplicados e catálog
   for (const value of [command, { ...command, itens: [] }, { ...command, itens: [row, row] }, { ...command, contexto: { ...context, dataOperacao: '2026-02-30' } }, { ...command, itens: [{ ...row, saidaGaragem: '29:00' }] }])
     assert.equal(clientSchema.safeParse(value).success, trafficCommandSchema.safeParse(value).success);
   assert.ok(!trafficCommandSchema.safeParse({ ...command, tipo: 'SOLTURA', contexto: { ...context, turno: 'VESPERTINO' } }).success);
-  for (const garage of ['VCG', 'VCM'] as const) for (const model of trafficCatalog(garage)) assert.ok(trafficRowsSchema.safeParse(model.itens).success, model.chave);
+  for (const garage of ['VCG', 'VCM'] as const) for (const model of trafficCatalog(garage)) assert.deepEqual(model.itens, [], model.chave);
 });
 
 test('viagens ESPECIAL SISEP e ESPECIAL VCM aceitam tabela em branco nos dois módulos', () => {
@@ -438,7 +451,7 @@ test('período inclusivo, pontual prioritária e isolamento de contexto', async 
   assert.equal((await read('2026-11-09'))[0].linha, 'PONTUAL');
   assert.equal((await read('2026-11-10'))[0].linha, '999');
   assert.equal((await read('2026-11-13'))[0].linha, '999');
-  assert.notEqual((await read('2026-11-14'))[0].linha, '999');
+  await assert.rejects(read('2026-11-14'), /Programação não cadastrada/);
   const overlap = { ...period, dataOperacao: '2026-11-13', dataOperacaoFinal: '2026-11-20' };
   await assert.rejects(saveTraffic(f.db, 1, { ...command, contexto: overlap }, now), /sobreposta/);
   await saveTraffic(f.db, 1, { ...command, tipo: 'SOLTURA', contexto: overlap }, now);
@@ -454,4 +467,40 @@ test('período protege operação já iniciada em uma data intermediária', asyn
   const reverse = { ...command, contexto: { ...context, dataOperacaoFinal: '2026-11-08' } };
   assert.equal(trafficCommandSchema.safeParse(reverse).success, false);
   assert.equal(clientSchema.safeParse(reverse).success, false);
+});
+
+test('sem programação a Escala não inicia nem no fechamento automático', async () => {
+  const f = fixture();
+  await assert.rejects(saveEscalaDiaria(f.db, 1, { contexto: context, revisao: 0, operacao: 'iniciar' },
+    fleet, async () => null, now), /Programação não cadastrada/);
+  await assert.rejects(closeDailyScaleAutomatically(f.db, 1, context, now, fleet), /Programação não cadastrada/);
+  assert.equal((await listTraffic(f.db, 1, 'VCG')).padroes[0].itens.length, 0);
+});
+
+test('Escala de janeiro mantém o período original e preserva a versão anterior de um cadastro legado', async () => {
+  const f = fixture();
+  const origem = { ...context, dataOperacao: '2026-01-01', dataOperacaoFinal: '2026-01-30' };
+  const clock = () => new Date('2026-01-05T15:00:00Z');
+  f.data.rows.push({ id: 1, ...origem, tipo: 'ESCALA', nome: command.nome, revisao: 1,
+    responsavelId: 1, updatedAt: clock(), conteudo: JSON.stringify({ version: 1, itens: [row] }) });
+  const edit = { ...command, origem, contexto: origem, revisao: 1, motivo: 'Ajuste de horário',
+    aplicarDesde: '2026-01-06', itens: [{ ...row, saidaGaragem: '05:10' }] };
+  await assert.rejects(saveTraffic(f.db, 1, { ...edit, aplicarDesde: '2026-01-05' }, clock), /futura/);
+  await assert.rejects(saveTraffic(f.db, 1, { ...edit, aplicarDesde: '2026-01-31' }, clock), /período/);
+  f.data.daily = { dataOperacao: '2026-01-06' };
+  await assert.rejects(saveTraffic(f.db, 1, edit, clock), /iniciada/);
+  f.data.daily = null;
+  await saveTraffic(f.db, 1, edit, clock);
+  assert.equal(f.data.rows.length, 1);
+  assert.equal(f.data.rows[0].dataOperacao, origem.dataOperacao);
+  const at = async (dataOperacao: string) => (await dateProgramming(f.db, 'ESCALA', { ...context, dataOperacao }))[0].saidaGaragem;
+  assert.equal(await at('2026-01-05'), '04:20');
+  assert.equal(await at('2026-01-06'), '05:10');
+  assert.equal(await at('2026-01-30'), '05:10');
+  const details = await listTrafficModelHistory(f.db, 1, 'periodo:1', 'VCG');
+  assert.ok('versions' in details);
+  assert.equal(details.versions[0].vigenteAte, '2026-01-05');
+  assert.equal(details.versions[1].autor, 'Teste');
+  assert.equal(details.versions[1].motivo, edit.motivo);
+  await assert.rejects(listTrafficModelHistory(f.db, 1, 'periodo:1', 'VCM'), /garagem/);
 });

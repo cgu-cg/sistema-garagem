@@ -60,7 +60,7 @@ import {
   parseTimeToMinutes
 } from "@/data/solturaTypes";
 import { terminaisReservaVCG, terminaisReservaVCM } from '@/data/reservasData';
-import { isActiveReleaseRecord, releaseScheduleBase, applyReleaseRecords, type ReleaseRecord } from '@/lib/releaseSchedule';
+import { isActiveReleaseRecord, applyReleaseRecords, type ReleaseRecord } from '@/lib/releaseSchedule';
 import { drivers } from "@/data/drivers";
 import { cn } from "@/lib/utils";
 import { CiManutencaoView } from "./CiManutencaoView";
@@ -466,10 +466,10 @@ export function SolturaPage({ defaultTab }: SolturaPageProps) {
     const request = ++dailyReadSequence.current, key = dailyContextKey;
     try {
       const loaded = await loadDailyEscala(dailyContext);
-      if (selectedDailyKey.current !== key || request !== dailyReadSequence.current) return;
+      if (selectedDailyKey.current !== key || request !== dailyReadSequence.current || dailyDirtyFields.current.size) return;
       setDailyScale(loaded); setDailyError('');
     } catch (error) {
-      if (selectedDailyKey.current !== key || request !== dailyReadSequence.current) return;
+      if (selectedDailyKey.current !== key || request !== dailyReadSequence.current || dailyDirtyFields.current.size) return;
       setDailyScale(null); setDailyError(error instanceof Error ? error.message : 'Alteracoes do dia indisponiveis.');
     }
   };
@@ -614,14 +614,13 @@ export function SolturaPage({ defaultTab }: SolturaPageProps) {
     } finally { scaleWritePending.current = false; scaleWriteContext.current = null; }
   };
 
-  const defaultSchedules = useMemo<SolturaItem[]>(() => releaseScheduleBase({ garagem, escalaTipo,
-    turno: escalaTipo === 'SEG_SEX' ? turnoTipo : 'PADRAO' }), [garagem, escalaTipo, turnoTipo]);
+  const defaultSchedules = useMemo<SolturaItem[]>(() => releaseProgramming.data?.itens ?? [], [releaseProgramming.data]);
 
   const scheduleKey = `${garagem}_${escalaTipo}_${escalaTipo === "SEG_SEX" ? turnoTipo : "PADRAO"}`;
   const permanentSchedules = permanentReady && sharedScale?.publicada ? customSchedules[scheduleKey] ?? defaultSchedules : defaultSchedules;
-  const releaseTemplate: SolturaItem[] = releaseLifecycle.data?.itens?.map(row => ({ ...row, status: 'PENDENTE' as const })) ?? releaseProgramming.data?.itens ?? defaultSchedules.map(row => ({ ...row, carroProgramado: '' }));
+  const releaseTemplate: SolturaItem[] = releaseLifecycle.data?.itens?.map(row => ({ ...row, status: 'PENDENTE' as const })) ?? releaseProgramming.data?.itens ?? [];
   const rawBaseSchedules = ['FOLHA', 'HISTORICO', 'CARRO_REALIZADO'].includes(viewMode) ? releaseTemplate : garagem === 'VCG' ? defaultSchedules : permanentSchedules;
-  const fixedRows = useMemo(() => fixedScheduleRows(scaleContext, dailyReady ? dailyScale?.programacao : undefined), [scaleContextKey, dailyReady, dailyScale?.programacao]);
+  const fixedRows = useMemo(() => dailyReady && dailyScale?.programacao ? fixedScheduleRows(scaleContext, dailyScale.programacao) : [], [scaleContextKey, dailyReady, dailyScale?.programacao]);
   const dailySchedules = useMemo(() => applyDailySchedule(fixedRows, dailyReady ? dailyScale : null), [fixedRows, dailyScale, dailyReady]);
   const baseSchedules = useMemo(() => {
     return [...rawBaseSchedules].sort((a, b) => {
@@ -1459,8 +1458,8 @@ export function SolturaPage({ defaultTab }: SolturaPageProps) {
           setDailyEditEpoch(value => value + 1);
           void reloadSharedScale(); void reloadDailyScale();
         }}>Recarregar escala</Button>}
-        {!supportsReleaseContext(releaseContext) && isAdmin && sharedScale && !sharedScale.publicada && <details><summary>Revisar programacao padrao antes de publicar</summary><ul>{defaultSchedules.map(i => <li key={i.id}>{i.linha} / {i.tabela} / {i.carroProgramado} / {i.saidaGaragem}</li>)}</ul></details>}
-        {!supportsReleaseContext(releaseContext) && isAdmin && sharedScale && !sharedScale.publicada && <Button type="button" onClick={async () => {
+        {!supportsReleaseContext(releaseContext) && isAdmin && sharedScale && !sharedScale.publicada && defaultSchedules.length > 0 && <details><summary>Revisar programacao padrao antes de publicar</summary><ul>{defaultSchedules.map(i => <li key={i.id}>{i.linha} / {i.tabela} / {i.carroProgramado} / {i.saidaGaragem}</li>)}</ul></details>}
+        {!supportsReleaseContext(releaseContext) && isAdmin && sharedScale && !sharedScale.publicada && defaultSchedules.length > 0 && <Button type="button" onClick={async () => {
           if (!window.confirm('Publicar a programacao padrao exibida na revisao da equipe? Nenhum dado de localStorage sera usado.')) return;
           const saved = await persistCustomSchedules(() => ({ [scheduleKey]: defaultSchedules }));
           if (saved) toast.success('Escala publicada no servidor.');

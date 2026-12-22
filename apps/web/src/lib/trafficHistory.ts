@@ -3,6 +3,10 @@ import type { TrafficCommand, TrafficRow } from './trafficSchema';
 export type TrafficHistoryVersion = Pick<TrafficCommand, 'nome' | 'revisao' | 'itens' | 'origemCarros'> & {
   vigenteDesde: string;
   registradoEm?: string;
+  vigenteAte?: string;
+  autor?: string;
+  motivo?: string | null;
+  record?: TrafficCommand;
 };
 
 export type TrafficPeriod = TrafficCommand[];

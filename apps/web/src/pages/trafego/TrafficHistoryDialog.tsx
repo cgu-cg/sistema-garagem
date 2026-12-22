@@ -21,6 +21,12 @@ function rowLabel(row: TrafficRow) {
   return [row.linha, row.tabela && 'Tabela ' + row.tabela, row.saidaGaragem && 'Saída ' + row.saidaGaragem].filter(Boolean).join(' · ');
 }
 
+export function loadPeriod(id: number, garagem: string) {
+  return api.get<{ minimum: string; revisao: number; versions: TrafficHistoryVersion[] }>('/trafego/programacoes/historico', {
+    params: { chave: 'periodo:' + id, garagem },
+  });
+}
+
 export function TrafficHistoryDialog({ selection, onClose, onEdit }: {
   selection: TrafficHistorySelection;
   onClose: () => void;
@@ -32,16 +38,23 @@ export function TrafficHistoryDialog({ selection, onClose, onEdit }: {
   const periods = 'periods' in selection ? selection.periods : null;
 
   useEffect(() => {
-    if (!model) return;
+
     let cancelled = false;
-    void api.get<TrafficHistoryVersion[]>('/trafego/programacoes/historico', {
+    const request = model ? api.get<TrafficHistoryVersion[]>('/trafego/programacoes/historico', {
       params: { chave: model.chave, garagem: model.contexto.garagem },
-    }).then(data => { if (!cancelled) setVersions(data); })
+    }) : Promise.all((periods ?? []).map(async record => {
+      const { dataOperacao, dataOperacaoFinal, garagem } = record.contexto;
+      if (!record.programacaoId || !dataOperacaoFinal || dataOperacao === dataOperacaoFinal)
+        return [{ ...record, vigenteDesde: dataOperacao, vigenteAte: dataOperacaoFinal, record }];
+      const result = await loadPeriod(record.programacaoId, garagem);
+      return result.versions.map(v => ({ ...v, record: v.revisao === record.revisao ? record : undefined }));
+    })).then(groups => groups.flat());
+    void request.then(data => { if (!cancelled) setVersions(data); })
       .catch(err => { if (!cancelled) setError(err instanceof Error ? err.message : 'Não foi possível consultar o histórico.'); });
     return () => { cancelled = true; };
-  }, [model]);
+  }, [model, periods]);
 
-  const entries: TrafficHistoryVersion[] | null = periods?.map(record => ({ ...record, vigenteDesde: record.contexto.dataOperacao })) ?? versions;
+  const entries: TrafficHistoryVersion[] | null = versions;
   const name = model?.nome ?? periods?.[0].nome;
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
     <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto rounded-2xl">
@@ -54,18 +67,20 @@ export function TrafficHistoryDialog({ selection, onClose, onEdit }: {
         {entries.map((entry, index) => {
           const previous = index > 0 ? entries[index - 1] : null;
           const diff = previous ? compareTrafficVersions(previous, entry) : null;
-          const record = periods?.[index];
-          const end = record?.contexto.dataOperacaoFinal;
+          const record = entry.record;
+          const end = entry.vigenteAte;
           const visibleChanges = diff && (diff.added.length || diff.removed.length || diff.changed.length || diff.reordered || diff.nameChanged || diff.linkChanged);
-          return <li key={model ? entry.revisao : entry.vigenteDesde} className="rounded-xl border p-4 text-sm">
+          return <li key={index} className="rounded-xl border p-4 text-sm">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
-                <p className="font-semibold">{formatTrafficDate(entry.vigenteDesde)}
-                  {end && end !== entry.vigenteDesde && <> a {formatTrafficDate(end)}</>}
+                <p className="font-semibold">{end && end < entry.vigenteDesde ? 'Substituída antes de entrar em vigor' : formatTrafficDate(entry.vigenteDesde)}
+                  {end && end > entry.vigenteDesde && <> a {formatTrafficDate(end)}</>}
                 </p>
-                <p className="text-muted-foreground">{entry.itens.length} viagens{model && <> · Revisão {entry.revisao}</>}
+                <p className="text-muted-foreground">{entry.itens.length} viagens · Revisão {entry.revisao}
                   {entry.registradoEm && <> · Salva em {registeredAt.format(new Date(entry.registradoEm))}</>}
+                  {entry.autor && <> · {entry.autor}</>}
                 </p>
+                {entry.motivo && <p className="mt-1 break-words">{entry.motivo}</p>}
               </div>
               {record && <Button size="sm" variant="outline" onClick={() => onEdit(record)}>Editar vigência</Button>}
             </div>

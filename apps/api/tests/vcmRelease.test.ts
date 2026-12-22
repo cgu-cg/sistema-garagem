@@ -6,7 +6,7 @@ import { readReleaseProgramming } from '../src/services/releaseProgramming';
 import { changeReleaseLifecycle, readReleaseLifecycle, readReleaseReport } from '../src/services/releaseLifecycle';
 import { writeSafeRelease } from '../src/services/solturaAvailability';
 import { clearReleaseLine } from '../src/services/releaseLineClear';
-import { treatReleaseCar } from '../src/services/releaseTreatment';
+import { releaseHistory } from '../src/services/releaseVehicleExchange';
 import { releaseWithdrawals } from '../src/services/releaseWithdrawals';
 import { releaseLineToken } from '../src/services/lineClearAudit';
 import { loadReleaseProgramming } from '../../web/src/lib/releaseProgramming';
@@ -68,9 +68,22 @@ function fixture() {
 test('23:50 prepara a próxima data e cadastro Domingo/Feriado prevalece sobre o calendário', () => {
   assert.equal(overnightTarget(new Date('2026-12-18T03:49:59Z')), null);
   assert.equal(overnightTarget(new Date('2026-12-18T03:50:00Z')), '2026-12-18');
-  assert.equal(nightScaleDayType('2026-12-14', ['SEG_SEX', 'DOM_FER']), 'DOM_FER');
+  const date = '2026-12-14';
+  assert.equal(nightScaleDayType(date, ['SEG_SEX', 'DOM_FER'].map(escalaTipo =>
+    ({ escalaTipo, dataOperacao: date, dataOperacaoFinal: date }))), 'DOM_FER');
   assert.equal(nightScaleDayType('2026-12-14', []), 'SEG_SEX');
   assert.equal(nightScaleDayType('2026-12-19', []), 'SABADO');
+});
+
+test('fechamento diário respeita os dias da semana durante as férias e a exceção pontual de feriado', () => {
+  const ferias = { escalaTipo: 'SEG_SEX', dataOperacao: '2026-12-22', dataOperacaoFinal: '2027-01-31' };
+  const natal = { escalaTipo: 'DOM_FER', dataOperacao: '2026-12-25', dataOperacaoFinal: '2026-12-25' };
+  assert.equal(nightScaleDayType('2026-12-25', [ferias, natal]), 'DOM_FER');
+  assert.equal(nightScaleDayType('2026-12-26', [ferias]), 'SABADO');
+  assert.equal(nightScaleDayType('2026-12-27', [ferias]), 'DOM_FER');
+  assert.equal(nightScaleDayType('2026-12-28', [ferias, { ...ferias, escalaTipo: 'DOM_FER' }]), 'SEG_SEX');
+  assert.equal(nightScaleDayType('2026-12-28', [{ ...ferias, escalaTipo: 'SABADO' }]), 'SEG_SEX');
+  assert.equal(nightScaleDayType('2027-02-01', []), 'SEG_SEX');
 });
 
 test('abertura confirma somente as folhas automáticas e grava o aceite junto ao evento', async () => {
@@ -115,9 +128,14 @@ test('VCM exige inicio CI/Escala finalizadas e permite confirmar programado some
 
 test('VCM trata substituicao, limpa, suspende, finaliza e conserva fotografia do relatorio', async () => {
   const f = fixture(); await f.lifecycle('iniciar'); await f.write(); await f.write('1001');
-  const retirada = releaseWithdrawals(f.state.records)[0]; assert.equal(retirada.prefixo, '1000');
-  await treatReleaseCar(f.db, 1, { contexto: context, revisao: f.state.sheet.revisao, registroId: retirada.registroId,
-    trocaId: retirada.trocaId, base: retirada.base, destino: 'RESERVA' }, now, loadFleet);
+  const exchange = releaseHistory(f.state.records[0].historicoTrocas).at(-1)!;
+  assert.equal(exchange.carroAnterior, '1000');
+  assert.equal(exchange.novoCarro, '1001');
+  assert.equal(exchange.destino, 'RESERVA');
+  assert.deepEqual(releaseWithdrawals(f.state.records), []);
+  const { reserva } = (await f.programming()).disponibilidade;
+  assert.ok(reserva.includes('1000'));
+  assert.ok(!reserva.includes('1001'));
   await clearReleaseLine(f.db, 1, { contexto: context, scheduleId: rows[0].id, revisao: f.state.sheet.revisao,
     base: releaseLineToken(f.state.records[0]) }, now);
   assert.equal(f.state.records[0].carroRealizado, null); assert.equal(f.state.records[0].driverCode, null);

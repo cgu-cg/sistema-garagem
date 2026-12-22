@@ -31,14 +31,22 @@ export function programReleaseRows(context: TemplateContext, scale: { linha: str
   });
 }
 
+export function rowsFromScale(rows: TemplateRow[], substitutions: { id: string; carroSubstituido: string }[], finalized = true) {
+  const cars = new Map(substitutions.map(row => [row.id, row.carroSubstituido]));
+  return rows.map(row => ({ ...row, status: 'PENDENTE',
+    carroProgramado: finalized ? cars.get(row.id) ?? row.carroProgramado : '' }));
+}
+
 export async function finalizedReleaseRows(tx: Pick<PrismaClient, 'escalaDiaria'> & Partial<Pick<PrismaClient, 'trafegoProgramacao'>>, context: TemplateContext & { dataOperacao: string }) {
-  const template = await resolveDateProgramming(tx, 'SOLTURA', context);
-  if (isIndependentRelease(context)) return programReleaseRows(context, [], [], template.itens, template.excecao);
+  if (isIndependentRelease(context)) {
+    const template = await resolveDateProgramming(tx, 'SOLTURA', context);
+    return programReleaseRows(context, [], [], template.itens, template.excecao);
+  }
   const scaleContext = releaseScaleContext(context);
   const record = await tx.escalaDiaria.findUnique({ where: { garagem_escalaTipo_turno_dataOperacao: scaleContext } });
   if (!record) return null;
   const state = parseStoredDailyScale(record.conteudo, scaleContext);
-  return state.fluxo?.status === 'FINALIZADA' ? programReleaseRows(context, state.programacao ?? fixedSchedule(scaleContext), state.itens, template.itens, template.excecao, template.recorrente, template.origemCarros === 'ESCALA') : null;
+  return state.fluxo?.status === 'FINALIZADA' ? rowsFromScale(state.programacao ?? fixedSchedule(scaleContext), state.itens) : null;
 }
 
 export async function updatedReleaseSheetRows(db: Pick<PrismaClient, 'escalaDiaria'>,
@@ -51,7 +59,9 @@ export async function updatedReleaseSheetRows(db: Pick<PrismaClient, 'escalaDiar
   if (scale.fluxo?.status !== 'FINALIZADA') return sheet.itens;
   const template = sheet.itens.map(row => ({ id: row.id, linha: row.linha, tabela: row.tabela,
     carroProgramado: row.carroProgramado, saidaGaragem: row.saidaGaragem }));
-  const current = programReleaseRows(context, scale.programacao ?? fixedSchedule(c), scale.itens, template, false, false, true);
+  const rows = scale.programacao ?? fixedSchedule(c);
+  const current = sheet.gradeDaEscala ? rowsFromScale(rows, scale.itens)
+    : programReleaseRows(context, rows, scale.itens, template, false, false, true);
   return refreshPendingScaleCars(sheet.itens, current, sheet.escalaVinculadaIds, records);
 }
 
@@ -67,9 +77,11 @@ export async function readReleaseProgramming(db: PrismaClient, value: unknown, u
   const snapshot = sheet ? parseReleaseSheet(sheet.conteudo) : null;
   const frozen = snapshot ? sheet!.status === 'EM_ANDAMENTO'
     ? await updatedReleaseSheetRows(db, context, snapshot, contextRecords) : snapshot.itens : null;
-  const template = frozen ? null : await resolveDateProgramming(db, 'SOLTURA', context);
-  const itens = frozen ?? programReleaseRows(context, !independent && escalaFinalizada ? ('programacao' in escala ? escala.programacao : fixedSchedule(scaleContext)) : [], escala.itens, template!.itens, template!.excecao, template!.recorrente, template!.origemCarros === 'ESCALA');
+  const programacao = frozen ? [] : (independent ? (await resolveDateProgramming(db, 'SOLTURA', context)).itens
+    : 'programacao' in escala ? escala.programacao : fixedSchedule(scaleContext));
+  const itens = frozen ?? (independent ? programReleaseRows(context, [], [], programacao)
+    : rowsFromScale(programacao, escala.itens, escalaFinalizada));
   const portaria = await portariaMetadata(db, context, 'SOLTURA');
-  return { contexto: context, escala: { ...escala, ...portaria }, escalaFinalizada, itens, programacao: frozen ?? template!.itens,
+  return { folhaIniciada: Boolean(sheet), contexto: context, escala: { ...escala, ...portaria }, escalaFinalizada, itens, programacao: frozen ?? programacao,
     disponibilidade: releaseFleetProjection(escala, itens, records, context) };
 }

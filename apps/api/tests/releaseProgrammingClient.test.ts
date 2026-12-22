@@ -21,7 +21,7 @@ test('fotografia operacional aceita flag de suspensao sem relaxar validacao dos 
   } finally { api.get = original; }
 });
 function response() {
-  return { contexto: context, escalaFinalizada: true, itens: currentReleaseTemplate(context).map(row => ({ ...row, carroProgramado: '4001' })),
+  return { contexto: context, programacao: currentReleaseTemplate(context), escalaFinalizada: true, itens: currentReleaseTemplate(context).map(row => ({ ...row, carroProgramado: '4001' })),
     escala: { contexto: { ...context, turno: 'MATUTINO' }, revisao: 2, itens: [], cards: [], confirmadas: [],
       frota: ['4001'], bloqueados: [], reserva: ['4001'], ocupacoes: [], ciData: context.dataOperacao, cardsOrigem: 'salvo', omitidosPadrao: 0,
       fluxo: { status: 'FINALIZADA', ciFinalizada: true, proximaIniciada: false, iniciadaEm: '2026-10-23T16:00:00Z', finalizadaEm: '2026-10-23T17:00:00Z' } } };
@@ -73,7 +73,7 @@ test('vespertino aceita frota independente sem CI ou escala finalizada e recusa 
  const original = api.get;
  try {
   const evening = { ...context, turno: 'VESPERTINO' as const };
-  const value = { ...response(), contexto: evening, escalaFinalizada: false,
+  const value = { ...response(), contexto: evening, programacao: currentReleaseTemplate(evening), escalaFinalizada: false,
     itens: currentReleaseTemplate(evening).map(row => ({ ...row, carroProgramado: '' })),
     escala: { ...response().escala, contexto: evening, fluxo: { status: 'NAO_INICIADA', ciFinalizada: false,
       proximaIniciada: false, iniciadaEm: null, finalizadaEm: null } } };

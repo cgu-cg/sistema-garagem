@@ -17,8 +17,6 @@ import { isIndependentRelease } from './independentRelease';
 import { readReleaseProgramming, finalizedReleaseRows, releaseScaleContext, updatedReleaseSheetRows } from './releaseProgramming';
 import { notifyC4Updated } from './c4Events';
 import { garageDefects } from './releaseVehicleExchange';
-import { resolveDateProgramming } from './trafficProgramming';
-import { scaleLinkedReleaseIds } from './releaseScaleUpdates';
 import { lineClearAuditSchema } from './lineClearAudit';
 
 export type ReleaseContext = ReturnType<typeof parseDailyContext>;
@@ -34,6 +32,7 @@ const automaticClosureSchema = z.object({
 export const releaseSheetSchema = z.object({ version: z.literal(1), itens: z.array(rowSchema).min(1),
   limpezas: z.array(lineClearAuditSchema).optional(),
   usosBloqueadosCI: z.array(ciUseSchema).max(2000).optional(),
+  gradeDaEscala: z.literal(true).optional(),
   escalaVinculadaIds: z.array(z.string().min(1)).max(2000).optional(),
   eventos: z.array(z.object({ operacao: z.enum(['iniciar', 'finalizar', 'reabrir']), usuarioId: z.number().int().positive(), registradoEm: z.string().datetime() })),
   fechamentoConfirmado: automaticClosureSchema.optional(),
@@ -174,8 +173,8 @@ export async function changeReleaseLifecycle(db: PrismaClient, userId: number | 
     const records = await tx.soltura.findMany({ where: context });
     const sheet: ReleaseSheet = old ? parseReleaseSheet(old.conteudo) : { version: 1, itens: currentRows!, eventos: [], ...(fechamento ? { fechamentoConfirmado: fechamento } : {}) };
     if (!old && !isIndependentRelease(context)) {
-      const template = await resolveDateProgramming(tx, 'SOLTURA', context);
-      sheet.escalaVinculadaIds = scaleLinkedReleaseIds(template.itens, template.excecao, template.recorrente, template.origemCarros === 'ESCALA');
+      sheet.gradeDaEscala = true;
+      sheet.escalaVinculadaIds = sheet.itens.map(row => row.id);
     }
     if (!old) {
       for (const record of records) {

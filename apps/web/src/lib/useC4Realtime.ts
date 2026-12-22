@@ -1,3 +1,4 @@
+import { invalidateTraffic, clearOperationalReads } from '../stores/traffic';
 import { useEffect, useRef } from 'react';
 import { useAuth } from '@/stores/auth';
 import { c4Realtime } from './c4RealtimeClient';
@@ -9,8 +10,14 @@ import type { createReadCoordinator } from './readCoordination';
 export function useC4RealtimeSession() {
   const { token, user, loading } = useAuth();
   useEffect(() => {
+    invalidateTraffic();
     if (!token || !user || loading) { c4Realtime.logout(); return; }
-    return c4Realtime.retain(token);
+    const stop = c4Realtime.subscribe(event => {
+      if (!event || event.programacao) invalidateTraffic(event?.garagem);
+      else clearOperationalReads(event.garagem);
+    });
+    const release = c4Realtime.retain(token);
+    return () => { stop(); release(); invalidateTraffic(); };
   }, [token, user?.id, loading]);
 }
 

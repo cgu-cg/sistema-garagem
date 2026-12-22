@@ -11,6 +11,9 @@ function fixture() {
     reserve: { id: 7, garagem: 'VCG', userId: 99 }, deleted: 0, deleteCalls: 0,
     scaleWrites: 0, scaleReads: 0, userReads: 0, revoke: false, daily: null, dailyWrites: 0, blocks: [] };
   const db: any = {
+    trafegoProgramacao: { findFirst: async ({ where }: any) => ({
+      conteudo: JSON.stringify({ version: 1, itens: dailyService.fixedSchedule(where) }),
+    }) },
     user: { findUnique: async () => {
       state.userReads++;
       if (state.revoke && state.userReads > 1) return { role: 'COLABORADOR', garagem: 'VCG' };

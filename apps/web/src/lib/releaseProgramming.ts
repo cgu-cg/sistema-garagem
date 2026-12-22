@@ -1,7 +1,7 @@
+import { operationalRead } from '../stores/traffic';
 import { z } from 'zod';
 import { api } from './api';
 import { validateDailyEscala, type DailyEscala } from './sharedEscala';
-import { currentReleaseTemplate } from '../data/scheduleTemplates';
 import type { SolturaItem } from '../data/solturaTypes';
 import { trafficRowsSchema } from './trafficSchema';
 
@@ -27,9 +27,12 @@ const operationalProgrammingSchema = z.preprocess(value => Array.isArray(value) 
   const { suspensa: _suspended, ...template } = row;
   return template;
 }) : value, trafficRowsSchema);
-export async function loadReleaseProgramming(context: DailyEscala['contexto']): Promise<ReleaseProgramming> {
-  const raw = z.object({ contexto: z.record(z.string()), escala: z.unknown(), escalaFinalizada: z.boolean(),
-    programacao: operationalProgrammingSchema.optional(),
+export function loadReleaseProgramming(context: DailyEscala['contexto']) {
+  return operationalRead('SOLTURA', context, () => requestProgramming(context));
+}
+async function requestProgramming(context: DailyEscala['contexto']): Promise<ReleaseProgramming> {
+  const raw = z.object({ folhaIniciada: z.boolean().optional(), contexto: z.record(z.string()), escala: z.unknown(), escalaFinalizada: z.boolean(),
+    programacao: operationalProgrammingSchema,
     disponibilidade: z.object({ reserva: z.array(z.string().regex(/^\d{1,10}$/)),
       substituidos: z.array(releaseWithdrawalSchema).optional(), bloqueadosPortaria: z.array(releaseWithdrawalSchema).optional(),
       defeitosGaragem: z.array(z.object({ prefixo: z.string().regex(/^\d{1,10}$/), descricao: z.string(), registradoEm: z.string().datetime().nullable() }).strict()),
@@ -40,9 +43,9 @@ export async function loadReleaseProgramming(context: DailyEscala['contexto']): 
   if (Object.entries(context).some(([key, value]) => raw.contexto[key] !== value)) throw Error('Programacao de outra data ou garagem.');
   const independent = context.escalaTipo === 'SEG_SEX' && context.turno === 'VESPERTINO';
   const scaleContext = independent ? context : { ...context, turno: context.escalaTipo === 'SEG_SEX' ? 'MATUTINO' as const : 'PADRAO' as const };
-  const escala = validateDailyEscala(raw.escala, scaleContext), template = raw.programacao ?? currentReleaseTemplate(context);
+  const escala = validateDailyEscala(raw.escala, scaleContext), template = raw.programacao;
   if ((independent && (raw.itens.some(row => row.carroProgramado !== '') || escala.bloqueados.length > 0 || escala.ciAvisos?.length || escala.cards.length > 0)) || raw.escalaFinalizada !== (escala.fluxo?.status === 'FINALIZADA') || raw.itens.length !== template.length
-    || (!raw.escalaFinalizada && !raw.programacao && raw.itens.some(row => row.carroProgramado !== ''))
+    || (!raw.escalaFinalizada && !raw.folhaIniciada && raw.itens.some(row => row.carroProgramado !== ''))
     || new Set(raw.itens.map(row => row.id)).size !== template.length) throw Error('Programacao inconsistente com a escala.');
   const byId = new Map(raw.itens.map(item => [item.id, item]));
   const itens = template.map(row => {

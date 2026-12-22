@@ -1,4 +1,73 @@
 # Domain model e entendimento operacional atual
+## Programações no SQL Server — 22/12/2026
+
+Para novas Escalas e Solturas, vale a exceção pontual, depois o período
+e então a versão recorrente vigente na data. A busca respeita garagem,
+tipo de dia, módulo e turno. Sem cadastro, a API orienta cadastrar em
+Editar Escalas e Solturas e bloqueia o início, inclusive automático.
+Os modelos originais em JSON deixam de suprir ausências na programação.
+Folhas abertas ou finalizadas conservam suas viagens. Registros antigos
+sem grade salva ainda usam os dados de compatibilidade do projeto.
+A habilitação da Portaria por garagem e turno continua a mesma.
+
+O catálogo do editor fica em memória no Zustand por garagem por cinco minutos.
+A API comunica mudanças de programação pelo evento c4:updated após a gravação.
+O cliente descarta o catálogo afetado, inclusive requisições antigas, e atualiza
+a tela ativa. A reconexão revalida as grades e o fim da sessão limpa o cache.
+Rascunho local permanece no editor em caso de conflito. A revisão continua
+obrigatória no servidor. A ação Recarregar força nova leitura.
+Os dados operacionais incluem CI, substituições e despachos. Nessas telas
+só requisições simultâneas idênticas são compartilhadas. A API verifica as
+condições oficiais novamente na transação que inicia a folha.
+
+### Validação em 22/12/2026
+
+No banco conferido, a conciliação da VCG foi aplicada com corte em 23/12
+e os oito modelos possuem versão. Os seis modelos importados têm vigência
+desde 22/12. O período de férias da VCG segue até 31/01/2027 com 179
+viagens matutinas a partir de 23/12 e 67 vespertinas desde 15/12.
+Não repetir a conciliação nesse ambiente. A publicação da aplicação é
+uma etapa separada.
+
+### Implantação
+
+1. Revisar a conciliação da VCG abaixo. O corte original de 22/12 venceu.
+   Se ainda estiver pendente, conferir as folhas e escolher uma data futura
+   antes de aplicar a conciliação e ativar a nova versão. Não iniciar com
+   a grade de férias de 184 viagens se a operação exige 179.
+2. Revisar [a importação das grades ausentes](sql/2026-12-21-programacoes-banco.sql)
+   no banco autorizado, fora da operação e do fechamento. A simulação
+   lista IMPORTAR ou PRESERVAR. A quantidade exibida é da base de importação.
+   Conferir as duas garagens, o backup e a conta responsável antes de gravar.
+   A gravação exige confirmação explícita e ID de administrador. Somente
+   modelos ausentes recebem a primeira versão, vigente desde a data local de
+   execução. Não há atualização de modelos existentes, exceções ou folhas.
+3. Conferir as oito combinações. Para cada garagem, Escalas Seg–Sex, sábado,
+   domingo/feriado e Soltura vespertina Seg–Sex. Verificar a primeira versão
+   e a vigência das grades importadas. Repetir a simulação deve indicar
+   PRESERVAR em todas. Publicar API e frontend juntos e renovar as sessões.
+   Alterações feitas diretamente por SQL não geram eventos de atualização.
+
+## Escala como grade da Soltura — 21/12/2026
+
+Na VCG e na VCM, a prévia e as novas Solturas matutinas, de sábado e de
+domingo/feriado usam as viagens da Escala da data, inclusive nas exceções
+e períodos. A CI e a Escala continuam exigidas para iniciar a operação.
+A folha registra os IDs, horários e carros da Escala finalizada. Novas
+substituições atualizam só os carros pendentes pelo ID da viagem.
+Folhas anteriores mantêm a grade salva e sua política de atualização.
+Só a Soltura Seg–Sex vespertina mantém programação independente no editor.
+
+Antes da publicação conjunta, revisar a proposta em
+[SQL da VCG](sql/2026-12-21-grade-escala-vcg.sql) e conciliar os cadastros.
+O corte proposto em 22/12 exige que a operação ainda não tenha começado.
+Se o corte vencer, revisar as grades e escolher nova data futura sem folhas.
+No recorrente, 323/1 passa a sair às 04:25 e 222/1 sai do domingo.
+Nas férias, de segunda a sexta, manter 179 viagens até 31/01/2027, sem
+73/8, 235/2, 203/2, 301/4 e 412/5. Preservar a vigência anterior e as
+programações antigas da Soltura. A API anterior não reconhece o novo
+campo gradeDaEscala nas folhas. Evitar versões simultâneas da API.
+
 ## Fechamento automático da CI às 23:50 — 17/12/2026
 
 Regra aprovada para a rotina da madrugada. A CI segue em ordem de data por
@@ -12,9 +81,13 @@ A finalização automática é identificada na referência de origem e usa a
 data real da execução. A folha de origem fica vinculada na criação. O
 agendamento prepara a próxima data às 23:50 no fuso America/Campo_Grande.
 A Escala aberta fica no contexto escolhido pelo operador. Sem Escala aberta,
-a programação Domingo/Feriado cadastrada para a data tem prioridade,
-inclusive quando definida por período. A grade do contexto segue a prioridade
-normal de exceção pontual, programação por período, recorrente e molde.
+o calendário define o tipo do dia, salvo uma exceção pontual. A exceção
+pontual Domingo/Feriado tem prioridade. O sistema não possui calendário
+automático de feriados. Para marcar um feriado de segunda a sábado, cadastrar
+a exceção Domingo/Feriado na data ou abrir a Escala nesse contexto.
+Um período de férias Seg–Sex só fornece viagens para o contexto Seg–Sex.
+A grade do contexto escolhido segue a prioridade de exceção pontual,
+período e Matriz vigente no banco. Sem grade, o fechamento da Escala fica pendente.
 Ao iniciar uma Soltura que dependa de CI ou Escala finalizada automaticamente,
 o operador confirma o aviso. A confirmação é gravada na folha, com o usuário
 e o horário do evento de início.
@@ -55,17 +128,27 @@ de um período, inclusive no mesmo início. Cada folha mantém sua data e seus
 registros de operação. A gravação da programação continua sujeita às
 permissões e datas existentes. Se já houver operação iniciada no intervalo
 da origem ou do destino no mesmo contexto, a gravação é recusada, salvo
-o ajuste da vigência de uma programação por período da Soltura já iniciada.
+o ajuste por vigência descrito a seguir.
 
-Nesse ajuste, o operador escolhe a data de aplicação dentro da vigência,
-a partir de hoje na garagem. Se houver folha ou lançamento no intervalo
-que receberia as mudanças, o Tráfego recusa o ajuste e indica a data da
-última operação encontrada para que o operador escolha o próximo dia de
-operação. A data final e o contexto são mantidos. Quando a aplicação
-começa após a data inicial, a vigência anterior termina na véspera e mantém
-a grade original. A nova vigência recebe a grade editada. A conferência
-da revisão, as verificações operacionais e a gravação ocorrem na mesma
-transação, com bloqueios compatíveis com o início da Soltura.
+### Edição de períodos de Escala e Soltura independente em 22/12/2026
+
+O cadastro mantém início, fim e contexto. A Escala aceita alterações a partir
+de amanhã. A Soltura independente permite hoje. O editor sugere a primeira
+data dentro do período que respeita esses limites, a última vigência agendada
+e o dia seguinte à última operação iniciada no período. A API confere a
+revisão e as operações novamente na transação de gravação.
+
+A consulta diária usa a última revisão com início de vigência até a data
+consultada. Para a mesma vigência, prevalece a maior revisão. O histórico
+guarda grade, autor, horário e motivo opcional. Ao editar pela primeira vez
+um período sem versões, a API preserva a grade existente. Cadastros antes
+divididos continuam independentes. Alterações anteriores sem registro
+não podem ser reconstruídas.
+
+Antes de publicar, revisar e aplicar manualmente
+`docs/sql/2026-12-22-trafego-programacao-versao.sql` no banco correto
+(SQL Server 2012+, compatibilidade 110+). Gerar o cliente Prisma e publicar
+API e frontend juntos. Evitar edições pela API antiga após a primeira versão.
 
 No catálogo de Tráfego, vigências contíguas com o mesmo nome, tipo e
 contexto aparecem em um cartão. O histórico compara as grades disponíveis

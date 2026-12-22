@@ -9,7 +9,12 @@ import { MvpError } from './mvpTemporal';
 
 type DayType = 'SEG_SEX' | 'SABADO' | 'DOM_FER';
 
-export function nightScaleDayType(date: string, datedTypes: readonly string[]): DayType {
+type DatedScale = { escalaTipo: string; dataOperacao: string; dataOperacaoFinal: string };
+
+export function nightScaleDayType(date: string, schedules: readonly DatedScale[]): DayType {
+  // Só exceções pontuais podem mudar o tipo do dia. O período fornece a grade do tipo escolhido.
+  const datedTypes = schedules.filter(row => row.dataOperacao === date && row.dataOperacaoFinal === date)
+    .map(row => row.escalaTipo);
   if (datedTypes.includes('DOM_FER')) return 'DOM_FER';
   if (datedTypes.includes('SABADO') && !datedTypes.includes('SEG_SEX')) return 'SABADO';
   if (datedTypes.includes('SEG_SEX') && !datedTypes.includes('SABADO')) return 'SEG_SEX';
@@ -23,17 +28,15 @@ export function overnightTarget(now: Date) {
 }
 
 async function closeNight(db: PrismaClient, garage: Garage, target: string, userId: number) {
-  // Programações pontuais e por período valem para a data. Modelos recorrentes
-  // não escolhem o tipo do dia. A grade é resolvida pelas regras normais da Escala.
   const actor = await db.user.findUnique({ where: { id: userId }, select: { role: true, garagem: true } });
   if (!canWriteC4(actor, garage) || !canWriteDailyScale(actor, garage))
     throw new MvpError(403, 'Conta do fechamento noturno sem permissão para CI e Escala nesta garagem.');
   const dated = await db.trafegoProgramacao.findMany({ where: {
     garagem: garage, tipo: 'ESCALA', dataOperacao: { lte: target }, dataOperacaoFinal: { gte: target },
-  }, select: { escalaTipo: true } });
+  }, select: { escalaTipo: true, dataOperacao: true, dataOperacaoFinal: true } });
   const existing = await db.escalaDiaria.findMany({ where: { garagem: garage, dataOperacao: target },
     select: { escalaTipo: true, turno: true } });
-  const standardType = nightScaleDayType(target, dated.map(row => row.escalaTipo));
+  const standardType = nightScaleDayType(target, dated);
   const standard = { escalaTipo: standardType, turno: standardType === 'SEG_SEX' ? 'MATUTINO' : 'PADRAO' };
   // Uma Escala aberta manualmente expressa a escolha operacional.
   const contexts = (existing.length ? existing : [standard])
