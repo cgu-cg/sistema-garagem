@@ -21,12 +21,12 @@ export type Occupation = { prefixo: string; local: string; chave: string };
 export function officialGarageFleet(response: { source: string; data: unknown }, garage: 'VCG' | 'VCM') {
   if (response.source !== 'real' || !Array.isArray(response.data)) throw new MvpError(503, 'Frota oficial indisponivel. Alocacoes bloqueadas.');
   const prefixes = new Set<string>();
-  let missing = 0;
+  const missing: string[] = [];
   for (const row of response.data) {
     if (!row || typeof row !== 'object') throw new MvpError(503, 'Resposta da frota invalida.');
     const p = String(row.prefixo ?? row.idCarro ?? '').trim(), id = String(row.idCarro ?? '').trim();
     if (!/^\d{1,10}$/.test(p) || !/^\d{1,10}$/.test(id) || Number(p) !== Number(id)) throw new MvpError(503, 'Registro da frota incompleto.');
-    if (row.garagem == null || String(row.garagem).trim() === '') { missing++; continue; }
+    if (row.garagem == null || String(row.garagem).trim() === '') { missing.push(p); continue; }
     const scope = recognizedFleetGarage(row.garagem);
     if (!scope || (row.garagemNome && row.garagemNome !== scope)) throw new MvpError(503, 'Garagem da frota desconhecida ou inconsistente.');
     if (scope === garage) {
@@ -34,7 +34,7 @@ export function officialGarageFleet(response: { source: string; data: unknown },
       prefixes.add(p);
     }
   }
-  if (missing) console.warn('[Escala frota] Registros sem garagem omitidos:', missing);
+  if (missing.length) console.warn(`[Escala frota] Registros sem garagem omitidos: ${missing.length} | Prefixos: ${missing.join(', ')}`);
   return [...prefixes].sort((a, b) => Number(a) - Number(b));
 }
 export function occupations(lines: FixedLine[], substitutions: Substitution[], cards: AllocationCard[]): Occupation[] {

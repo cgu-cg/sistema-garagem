@@ -1,5 +1,5 @@
 import type { PrismaClient } from '@prisma/client';
-import { addDays, dateValue, enabledGarages, eventInstant, operationalContext, type Garage } from './c4Temporal';
+import { addDays, dateValue, enabledGarages, eventInstant, operationalContext, TIME_ZONE, type Garage } from './c4Temporal';
 import { closeCISequence } from './ciLifecycle';
 import { closeDailyScaleAutomatically, parseDailyContext } from './escalaDiaria';
 import { supportsReleaseContext } from './releaseSupport';
@@ -47,14 +47,32 @@ async function closeNight(db: PrismaClient, garage: Garage, target: string, user
   for (const context of contexts) await closeDailyScaleAutomatically(db, userId, context);
 }
 
-export function scheduleOvernightClosure(db: PrismaClient, configuredUser = process.env.FECHAMENTO_NOTURNO_USUARIO_ID) {
-  if (!configuredUser) return;
-  const userId = Number(configuredUser);
-  if (!Number.isSafeInteger(userId) || userId <= 0) {
-    console.error('[Fechamento noturno] FECHAMENTO_NOTURNO_USUARIO_ID inválido.');
+export function overnightStartup(configuredUser: string | undefined, garageList: string, now: Date) {
+  if (!configuredUser?.trim()) {
+    console.warn('[Fechamento noturno] DESABILITADO - FECHAMENTO_NOTURNO_USUARIO_ID não configurado.');
     return;
   }
-  const garages = enabledGarages();
+  const userId = Number(configuredUser);
+  if (!Number.isSafeInteger(userId) || userId <= 0) {
+    console.error('[Fechamento noturno] DESABILITADO - FECHAMENTO_NOTURNO_USUARIO_ID inválido.');
+    return;
+  }
+  const garages = enabledGarages(garageList);
+  if (!garages.length) {
+    console.warn('[Fechamento noturno] DESABILITADO - nenhuma garagem em CI_NOVO_FLUXO_GARAGENS.');
+    return;
+  }
+  const target = overnightTarget(now);
+  const next = target ? 'agora para ' + target.split('-').reverse().join('/')
+    : operationalContext(now).today.split('-').reverse().join('/') + ' 23:50';
+  console.info(`[Fechamento noturno] Automação habilitada | Horário: 23:50 (${TIME_ZONE}) | Garagens: ${garages.join(', ')} | Próxima execução: ${next}`);
+  return { userId, garages };
+}
+
+export function scheduleOvernightClosure(db: PrismaClient, configuredUser = process.env.FECHAMENTO_NOTURNO_USUARIO_ID) {
+  const config = overnightStartup(configuredUser, process.env.CI_NOVO_FLUXO_GARAGENS ?? '', new Date());
+  if (!config) return;
+  const { userId, garages } = config;
   const completed = new Map<Garage, string>();
   let pending = false;
   const tick = async () => {

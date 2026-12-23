@@ -520,6 +520,18 @@ test('frota filtra garagem oficial e nao infere pela consorciada ou prefixo', ()
   assert.deepEqual(officialGarageFleet(source, 'VCG'), ['2300', '3200']);
   assert.deepEqual(officialGarageFleet(source, 'VCM'), ['1322']);
 });
+test('cada consulta informa os prefixos omitidos por falta de garagem', t => {
+  const messages: string[] = [];
+  t.mock.method(console, 'warn', (message: string) => { messages.push(message); });
+  const source = { source: 'real', data: [
+    { idCarro: 2300, garagem: 2 },
+    { idCarro: 3210, prefixo: '3210', garagem: null },
+    { idCarro: 1322, garagem: ' ' },
+  ] };
+  for (let i = 0; i < 2; i++) assert.deepEqual(officialGarageFleet(source, 'VCG'), ['2300']);
+  const expected = '[Escala frota] Registros sem garagem omitidos: 2 | Prefixos: 3210, 1322';
+  assert.deepEqual(messages, [expected, expected]);
+});
 test('prefixo fora da frota ou de outra garagem nao pode ser alocado', async () => {
   const f = fixture(); f.db.__fleet.data = [...fleetRows, { idCarro: 1322, prefixo: '1322', garagem: 1, garagemNome: 'VCM' }];
   await assert.rejects(saveEscalaDiaria(f.db, 1, command(1, '1322')), (e: any) => /frota/.test(e.message));

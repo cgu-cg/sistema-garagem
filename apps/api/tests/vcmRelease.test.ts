@@ -14,7 +14,7 @@ import { api } from '../../web/src/lib/api';
 import * as frontend from '../../web/src/lib/releaseSupport';
 import * as backend from '../src/services/releaseSupport';
 import { canOfferRelease } from '../../web/src/lib/operationalAccess';
-import { nightScaleDayType, overnightTarget } from '../src/services/overnightClosure';
+import { nightScaleDayType, overnightStartup, overnightTarget } from '../src/services/overnightClosure';
 import { AUTOMATIC_CI_CLOSURE } from '../src/services/ciLifecycle';
 
 const context = { garagem: 'VCM', escalaTipo: 'SEG_SEX', turno: 'MATUTINO', dataOperacao: '2026-11-05' } as const;
@@ -64,6 +64,23 @@ function fixture() {
     linha: rows[0].linha, tabela: rows[0].tabela, carroRealizado, driverCode, ...extra }, false, now, () => [], loadFleet);
   return { state, db, programming, lifecycle, write };
 }
+
+test('inicialização informa motivo da inatividade ou próxima execução no horário local', t => {
+  const logs: string[] = [];
+  for (const level of ['info', 'warn', 'error'] as const)
+    t.mock.method(console, level, (message: string) => { logs.push(message); });
+  const before = new Date('2026-12-24T03:49:59Z');
+  assert.equal(overnightStartup(undefined, 'VCG', before), undefined);
+  assert.equal(overnightStartup('0', 'VCG', before), undefined);
+  assert.equal(overnightStartup('1', '', before), undefined);
+  assert.deepEqual(overnightStartup('1', 'VCG,VCM', before), { userId: 1, garages: ['VCG', 'VCM'] });
+  overnightStartup('1', 'VCG', new Date('2026-12-24T03:50:00Z'));
+  assert.match(logs[0], /DESABILITADO.*não configurado/);
+  assert.match(logs[1], /DESABILITADO.*inválido/);
+  assert.match(logs[2], /DESABILITADO.*CI_NOVO_FLUXO_GARAGENS/);
+  assert.match(logs[3], /habilitada.*America\/Campo_Grande.*VCG, VCM.*23\/12\/2026 23:50/);
+  assert.match(logs[4], /agora para 24\/12\/2026/);
+});
 
 test('23:50 prepara a próxima data e cadastro Domingo/Feriado prevalece sobre o calendário', () => {
   assert.equal(overnightTarget(new Date('2026-12-18T03:49:59Z')), null);

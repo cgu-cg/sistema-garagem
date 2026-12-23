@@ -121,6 +121,12 @@ usa as garagens de `CI_NOVO_FLUXO_GARAGENS`. Configure e valide em homologação
 antes de habilitar em produção. A Soltura solicita confirmação de abertura
 quando suas folhas de origem foram fechadas automaticamente.
 
+Ao iniciar, a API registra em `[Fechamento noturno]` o horário, as garagens
+e a próxima execução ou o motivo da desativação. Se iniciar entre 23h50 e
+meia-noite, tenta o fechamento imediatamente. A mensagem de habilitação
+confirma a configuração local. Confira os registros de conclusão ou
+pendência por garagem para verificar o resultado da execução.
+
 Cada build de produção do frontend publica um identificador em `/app-version`.
 Abas abertas consultam esse endpoint ao voltar ao foco e a cada minuto,
 com a aba visível. Login, início e listagem de Tráfego permitem recarga
